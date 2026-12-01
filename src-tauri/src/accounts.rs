@@ -5,7 +5,7 @@ use serde_json::Value;
 pub fn available_models(catalog: &Value) -> Vec<(String, String)> {
     catalog["providers"].as_array().into_iter().flatten().filter(|p| {
         let id = p["id"].as_str().unwrap_or_default();
-        if !matches!(id, "openai" | "opencode" | "opencode-go" | "anthropic" | "google" | "openrouter" | "ollama") {
+        if !matches!(id, "openai" | "opencode" | "opencode-go" | "anthropic" | "google" | "openrouter" | "commandcode" | "ollama") {
             return false;
         }
         if id == "ollama" {
@@ -132,12 +132,14 @@ mod tests {
         let connected = json!({ "providers": [
             { "id": "anthropic", "source": "api", "options": { "apiKey": "sk-ant" }, "models": { "claude": { "id": "claude" } } },
             { "id": "google", "source": "api", "options": { "apiKey": "AIza" }, "models": { "gemini": { "id": "gemini" } } },
-            { "id": "openrouter", "source": "api", "options": { "apiKey": "sk-or" }, "models": { "routed": { "id": "routed" } } }
+            { "id": "openrouter", "source": "api", "options": { "apiKey": "sk-or" }, "models": { "routed": { "id": "routed" } } },
+            { "id": "commandcode", "source": "api", "models": { "deepseek/deepseek-v4.1-flash": { "id": "deepseek/deepseek-v4.1-flash" } } }
         ] });
         assert_eq!(available_models(&connected), vec![
             ("anthropic".into(), "claude".into()),
             ("google".into(), "gemini".into()),
             ("openrouter".into(), "routed".into()),
+            ("commandcode".into(), "deepseek/deepseek-v4.1-flash".into()),
         ]);
         let unconnected = json!({ "providers": [
             { "id": "anthropic", "source": "custom", "options": {}, "models": { "claude": { "id": "claude" } } }

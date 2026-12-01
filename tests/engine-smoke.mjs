@@ -15,7 +15,7 @@ await new Promise((done) => listener.close(done))
 const env = Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "COMSPEC", "TEMP", "TMP"].filter((key) => process.env[key]).map((key) => [key, process.env[key]]))
 Object.assign(env, { USERPROFILE: root, HOME: root, APPDATA: root, LOCALAPPDATA: root,
   XDG_DATA_HOME: join(root, "data"), XDG_CONFIG_HOME: join(root, "config"), XDG_CACHE_HOME: join(root, "cache"), XDG_STATE_HOME: join(root, "state"),
-  OPENCODE_CONFIG_DIR: join(root, "config", "opencode"), OPENCODE_CONFIG_CONTENT: '{"enabled_providers":["openai","opencode","opencode-go"]}',
+  OPENCODE_CONFIG_DIR: join(root, "config", "opencode"), OPENCODE_CONFIG_CONTENT: '{"enabled_providers":["openai","opencode","opencode-go","commandcode"]}',
   OPENCODE_DISABLE_EXTERNAL_SKILLS: "true", OPENCODE_DISABLE_PROJECT_CONFIG: "true", OPENCODE_SERVER_PASSWORD: "test-password",
 })
 await mkdir(env.OPENCODE_CONFIG_DIR, { recursive: true })
@@ -40,7 +40,25 @@ try {
   console.log(JSON.stringify({ freshProfile: true, connectedAccounts: 0, providerSources: catalog.providers.map((p) => ({ id: p.id, source: p.source })) }))
   const oauth = await fetch(`http://127.0.0.1:${port}/provider/auth`, { headers }).then((r) => r.json())
   assert.ok(oauth.openai?.some((method) => method.type === "oauth"), "The bundled engine must offer ChatGPT OAuth without an OpenCode account")
+  const engine = async (path, method = "GET", body) => {
+    const result = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { ...headers, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) })
+    assert.ok(result.ok, `${method} ${path}: HTTP ${result.status}`)
+    return result.json()
+  }
+  // Real bundled engine and catalog, fake credential; no paid model requests.
+  const refreshCommandCode = async () => {
+    await engine("/global/dispose", "POST")
+    return (await engine("/config/providers")).providers.filter(hasAccount).find((p) => p.id === "commandcode")
+  }
+  await engine("/auth/commandcode", "PUT", { type: "api", key: "fake-commandcode-key" })
+  const commandCode = await refreshCommandCode()
+  assert.equal(commandCode?.source, "api", "The bundled engine must recognize the Command Code key")
+  const commandModels = Object.values(commandCode.models)
+  assert.ok(commandModels.some((m) => m.api?.url === "https://api.commandcode.ai/provider/v1" && m.api.npm === "@ai-sdk/openai-compatible" && m.capabilities?.toolcall), "Expected an agent-capable Command Code model with the upstream adapter and endpoint")
+  await engine("/auth/commandcode", "DELETE")
+  assert.equal(await refreshCommandCode(), undefined, "Removing the key must hide Command Code models")
   console.log("Bundled engine: fresh-profile and independent ChatGPT OAuth checks passed")
+  console.log("Bundled engine: Command Code key, catalog, and removal checks passed")
 } finally {
   child.kill()
   await new Promise((done) => { if (child.exitCode !== null) done(); else child.once("exit", done) })
