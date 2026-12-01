@@ -49,12 +49,14 @@ async function setup(page: Page, initial: string[] = []) {
       { id: "opencode", name: "OpenCode", source: "custom", options: { apiKey: "public" }, models: { free: { id: "free", name: "Free" } } },
       ...[...accounts].map((id) => ({
         id,
-        name: id === "openai" ? "ChatGPT" : id === "opencode" ? "OpenCode Zen" : "OpenCode Go",
+        name: id === "openai" ? "ChatGPT" : id === "opencode" ? "OpenCode Zen" : id === "commandcode" ? "Command Code" : "OpenCode Go",
         source: "api",
         options: { apiKey: id === "openai" ? "opencode-oauth-dummy-key" : "test" },
         models: id === "opencode"
           ? { "zen-free": { id: "zen-free", name: "Zen Free", cost: { input: 0, output: 0 } }, "zen-paid": { id: "zen-paid", name: "Zen Paid", cost: { input: 5, output: 30 } } }
-          : { model: { id: `${id}-model`, name: `${id} model` } },
+          : id === "commandcode"
+            ? { deepseek: { id: "deepseek/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash" } }
+            : { model: { id: `${id}-model`, name: `${id} model` } },
       })),
     ] } })
     return route.fulfill({ json: path === "/session/status" ? {} : [] })
@@ -88,6 +90,24 @@ test("ChatGPT solo puede continuar sin key de OpenCode", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Continuar con Flufy" })).toBeEnabled()
   await expect(page.getByLabel("Elegí el modelo que querés usar")).toHaveValue("openai/openai-model")
   expect(mutations).toEqual([])
+})
+
+test("Command Code permite continuar con su propio modelo y quitar la clave", async ({ page }) => {
+  const { mutations } = await setup(page)
+  const key = page.locator("#key-commandcode")
+  const form = page.locator(".accounts-key-form").filter({ has: key })
+  await expect(key).toHaveAttribute("type", "password")
+  await key.fill("fake-commandcode-key")
+  await form.getByRole("button", { name: "Conectar", exact: true }).click()
+  await expect(key).toHaveValue("")
+  const proceed = page.getByRole("button", { name: "Continuar con Flufy" })
+  await expect(proceed).toBeEnabled()
+  await expect(page.getByLabel("Elegí el modelo que querés usar")).toHaveValue("commandcode/deepseek/deepseek-v4.1-flash")
+  const row = page.locator(".accounts-list li").filter({ hasText: "Command Code" })
+  await row.getByRole("button", { name: "Quitar", exact: true }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Quitar", exact: true }).click()
+  await expect(proceed).toBeDisabled()
+  expect(mutations).toEqual(["PUT commandcode", "DELETE commandcode"])
 })
 
 test("ambos: selecciona cualquiera, quitar el activo pasa al restante; quitar último vuelve al onboarding", async ({ page }) => {
