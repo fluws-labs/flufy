@@ -1789,9 +1789,6 @@
   align-items: center;
   gap: 8px;
 }
-.agent-logo-svg {
-  filter: drop-shadow(0 8px 26px rgba(16, 185, 129, 0.35));
-}
 .agent-welcome h2 {
   font-size: var(--text-lg);
   font-weight: 650;

@@ -4,13 +4,15 @@ import { isTauri } from "../lib/tauri"
 import { Icon, Spinner } from "./ui"
 import "../styles/updates.css"
 
-export function UpdateButton() {
+export function UpdateButton({ compact = false }: { compact?: boolean }) {
   const phase = useUpdates((s) => s.phase)
   const version = useUpdates((s) => s.update?.version)
   if (!isTauri) return null
-  return <button type="button" className={`btn update-button${version ? " has-update" : ""}`} onClick={showUpdates} title="Actualizaciones de Flufy">
+  const label = phase === "ready" ? "Reiniciar para actualizar" : phase === "downloading" ? "Descargando…" : version ? `Actualizar a ${version}` : "Actualizaciones"
+  return <button type="button" className={`btn update-button${version ? " has-update" : ""}${compact ? " compact" : ""}`} onClick={showUpdates} title={label}>
     <Icon name={phase === "downloading" ? "loading" : "cloud-download"} spin={phase === "downloading"} />
-    {phase === "ready" ? "Reiniciar para actualizar" : phase === "downloading" ? "Descargando…" : version ? `Actualizar a ${version}` : "Actualizaciones"}
+    {!compact && <span>{label}</span>}
+    {compact && version && <span className="update-dot" aria-hidden="true" />}
   </button>
 }
 

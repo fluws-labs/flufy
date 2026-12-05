@@ -135,7 +135,7 @@ export function AgentsView() {
   const loaded = useAgent((s) => s.sessionsLoaded)
   const [query, setQuery] = useState("")
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const [view, setView] = useState<"active" | "all" | "archived">("active")
+  const [view, setView] = useState<"active" | "all" | "archived">("all")
   const archived = useMemo(() => archivedSessionIds(sessions), [sessions])
   const statuses = useAgent((s) => s.statuses)
   const permissions = useAgent((s) => s.permissions)
@@ -206,9 +206,6 @@ export function AgentsView() {
         </span>
       </div>
       <div className="segmented session-filters" role="group" aria-label="Estado de las conversaciones">
-        <button type="button" className={view === "active" ? "active" : ""} aria-pressed={view === "active"} onClick={() => setView("active")}>
-          Activas ({counts.active})
-        </button>
         <button type="button" className={view === "all" ? "active" : ""} aria-pressed={view === "all"} onClick={() => setView("all")}>
           Todas ({counts.all})
         </button>
@@ -222,8 +219,8 @@ export function AgentsView() {
       </div>
       <div className="session-list">
         {loaded && tree.roots.length === 0 && tree.groups.length === 0 && (
-          <EmptyState icon={view === "archived" ? "archive" : view === "active" ? "pulse" : "comment-discussion"} title={query ? "Sin resultados" : view === "active" ? "No hay conversaciones activas" : view === "archived" ? "No hay conversaciones archivadas" : "Todavía no hay sesiones"}>
-            {!query && (view === "active" ? "Las que están trabajando o esperan tu respuesta aparecen acá. Las demás están en «Todas»." : view === "archived" ? "Archivá una conversación para guardarla acá con todo su historial." : "Escribile al agente en el panel de la derecha.")}
+          <EmptyState icon={view === "archived" ? "archive" : "comment-discussion"} title={query ? "Sin resultados" : view === "archived" ? "No hay conversaciones archivadas" : "Todavía no hay sesiones"}>
+            {!query && (view === "archived" ? "Archivá una conversación para guardarla acá con todo su historial." : "Escribile al agente en el panel de la derecha.")}
           </EmptyState>
         )}
         {tree.roots.map((s) => {

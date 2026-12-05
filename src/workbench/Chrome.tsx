@@ -75,7 +75,6 @@ const VIEWS: Array<{ id: ViewId; icon: string; title: string; keys: string }> = 
   { id: "prs", icon: "git-pull-request", title: "Pull requests", keys: "" },
   { id: "routines", icon: "calendar", title: "Rutinas", keys: "" },
   { id: "memory", icon: "library", title: "Memoria", keys: "" },
-  { id: "browser", icon: "globe", title: "Navegador", keys: "" },
 ]
 
 export function ActivityBar() {
@@ -120,7 +119,7 @@ function FeatureChip() {
   const ws = list?.workspaces.find((w) => w.id === activeId) ?? list?.workspaces[0] ?? null
   if (!list?.git || !ws) return null
   const isolated = ws.kind !== "main"
-  const repoNote = ws.repos.length === 1 ? ws.repos[0].name : `${ws.repos.length} repositorios`
+  const repoNote = ws.repos.length === 1 ? ws.repos[0].name : `${ws.repos.length} repos`
   return (
     <button
       type="button"
@@ -188,44 +187,64 @@ export function TitleBar() {
     <header className="title-bar">
       <div className="title-left">
         <button type="button" className="title-brand" onClick={(e) => projectMenu(e.currentTarget)} title={root ?? "Abrir carpeta"}>
-          {mode === "code" ? <Logo size={22} className="brand-logo" /> : <span className="studio-brand-mark" aria-hidden="true">f</span>}
-          {mode === "code" ? <span className="title-project">{projectName(root)}</span> : <><span>flufy</span><span className="studio-brand-project">{root ? projectName(root) : ""}</span></>}
+          <Logo size={22} className="brand-logo" />
+          <span className="title-wordmark">flufy</span>
+        </button>
+        <span className="title-divider" aria-hidden="true" />
+        <button
+          type="button"
+          className="title-project"
+          onClick={(e) => projectMenu(e.currentTarget)}
+          title={root ? `${root}\nClic para abrir o cambiar de proyecto` : "Abrir carpeta"}
+        >
+          <Icon name="folder" />
+          <span>{root ? projectName(root) : "Sin proyecto"}</span>
           <Icon name="chevron-down" />
         </button>
         <FeatureChip />
       </div>
       <nav className="studio-mode-switch" aria-label="Modo de trabajo">
-        {([["design", "Diseñar"], ["team", "Equipo"], ["research", "Investigar"], ["code", "Código"]] as [StudioMode, string][]).map(([id, label]) => <button key={id} type="button" aria-pressed={mode === id} className={mode === id ? "active" : ""} title={id === "code" ? "Explorar y editar los archivos del proyecto" : undefined} onClick={() => {
-          if (id === "code" && mode !== "code") {
+        {([["design", "Diseñar", "symbol-color"], ["team", "Equipo", "organization"], ["research", "Investigar", "telescope"], ["code", "Código", "code"]] as [StudioMode, string, string][]).map(([id, label, icon]) =>
+          <button key={id} type="button" aria-pressed={mode === id} className={mode === id ? "active" : ""} title={id === "code" ? "Explorar y editar los archivos del proyecto" : undefined} onClick={() => {
+            const wasCode = mode === "code"
+            useStudio.getState().setMode(id)
+            if (id !== "code") return
             const editors = useEditors.getState()
             const group = editors.groups.find(g => g.id === editors.activeGroupId)
             const active = group?.tabs.find(t => t.id === group.activeId)
-            if (active?.input.kind !== "file") {
-              const file = group?.tabs.findLast(t => t.input.kind === "file")
-              openEditor(file?.input ?? { kind: "welcome" })
-            }
-          }
-          useStudio.getState().setMode(id)
-        }}>{label}</button>)}
+            if (active?.input.kind === "file") return
+            const file = group?.tabs.findLast(t => t.input.kind === "file")
+            if (!wasCode && file) { openEditor(file.input); return }
+            if (wasCode && active?.input.kind && active.input.kind !== "welcome") return
+            useLayout.getState().toggleFocusChat(true)
+          }}>
+            <Icon name={icon} />
+            <span>{label}</span>
+          </button>)}
       </nav>
       <div className="title-actions">
-        <IconButton icon="search" title="Buscar archivos y comandos (Ctrl+P)" onClick={() => showQuickOpen()} />
-        <UpdateButton />
-        <IconButton icon="layout" title="Presets de layout" onClick={(e) => layoutMenu(e.currentTarget)} />
-        <IconButton icon={sidebar ? "layout-sidebar-left" : "layout-sidebar-left-off"} title="Barra lateral (Ctrl+B)" active={sidebar} onClick={() => useLayout.getState().toggleSidebar()} />
-        <IconButton icon={panel ? "layout-panel" : "layout-panel-off"} title="Panel inferior (Ctrl+J)" active={panel} onClick={() => useLayout.getState().togglePanel()} />
-        {mode === "code"
-          ? <IconButton icon={agent ? "layout-sidebar-right" : "layout-sidebar-right-off"} title="Agente (Ctrl+Alt+B)" active={agent} onClick={() => useLayout.getState().toggleAgent()} />
-          : mode === "design"
-            ? <IconButton icon="comment-discussion" title={designReady ? "Chat del diseño" : "Abrí un diseño para usar el chat"} active={designReady && modeLayout.chatOpen} disabled={!designReady} onClick={() => {
-              const next = !modeLayout.chatOpen
-              setStudioLayout("design", { chatOpen: next })
-              if (!next) useLayout.getState().toggleChatExpanded(false)
-            }} />
-            : <IconButton icon={modeLayout.inspectorCollapsed ? "layout-sidebar-right-off" : "layout-sidebar-right"} title="Contexto" active={!modeLayout.inspectorCollapsed} onClick={() => {
-              useLayout.getState().toggleChatExpanded(false)
-              setStudioLayout(mode, { inspectorCollapsed: !modeLayout.inspectorCollapsed })
-            }} />}
+        <div className="title-actions-group">
+          <IconButton icon="search" title="Buscar archivos y comandos (Ctrl+P)" onClick={() => showQuickOpen()} />
+          <UpdateButton compact />
+        </div>
+        <span className="title-divider" aria-hidden="true" />
+        <div className="title-actions-group">
+          <IconButton icon="layout" title="Presets de layout" onClick={(e) => layoutMenu(e.currentTarget)} />
+          <IconButton icon={sidebar ? "layout-sidebar-left" : "layout-sidebar-left-off"} title="Barra lateral (Ctrl+B)" active={sidebar} onClick={() => useLayout.getState().toggleSidebar()} />
+          <IconButton icon={panel ? "layout-panel" : "layout-panel-off"} title="Panel inferior (Ctrl+J)" active={panel} onClick={() => useLayout.getState().togglePanel()} />
+          {mode === "code"
+            ? <IconButton icon={agent ? "layout-sidebar-right" : "layout-sidebar-right-off"} title="Agente (Ctrl+Alt+B)" active={agent} onClick={() => useLayout.getState().toggleAgent()} />
+            : mode === "design"
+              ? <IconButton icon="comment-discussion" title={designReady ? "Chat del diseño" : "Abrí un diseño para usar el chat"} active={designReady && modeLayout.chatOpen} disabled={!designReady} onClick={() => {
+                const next = !modeLayout.chatOpen
+                setStudioLayout("design", { chatOpen: next })
+                if (!next) useLayout.getState().toggleChatExpanded(false)
+              }} />
+              : <IconButton icon={modeLayout.inspectorCollapsed ? "layout-sidebar-right-off" : "layout-sidebar-right"} title="Contexto" active={!modeLayout.inspectorCollapsed} onClick={() => {
+                useLayout.getState().toggleChatExpanded(false)
+                setStudioLayout(mode, { inspectorCollapsed: !modeLayout.inspectorCollapsed })
+              }} />}
+        </div>
       </div>
     </header>
   )

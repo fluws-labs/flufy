@@ -174,9 +174,32 @@ function TerminalsPanel() {
 
   return (
     <div className="terminals">
-      <div className="terminal-main">{activeId && <><TerminalSearch key={`search-${activeId}`} id={activeId} /><TerminalSurface key={activeId} id={activeId} /></>}</div>
       {terminals.length > 0 && (
-        <div className="terminal-list">
+        <div className="terminal-tabs">
+          <div className="terminal-tabs-scroll">
+            {terminals.map((t) => (
+              <div
+                key={t.id}
+                className={`terminal-item${t.id === activeId ? " active" : ""}${t.exited ? " exited" : ""}`}
+                onClick={() => setActiveTerminal(t.id)}
+                title={t.agent ? `Abierta por el agente · ${t.cwd}` : t.cwd}
+              >
+                <Icon name={t.agent ? "hubot" : "terminal"} />
+                <span>{terminalTitle(t, shells)}</span>
+                <button
+                  type="button"
+                  className="terminal-kill"
+                  title="Cerrar terminal"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void killTerminal(t.id)
+                  }}
+                >
+                  <Icon name="trash" />
+                </button>
+              </div>
+            ))}
+          </div>
           <div className="terminal-list-actions">
             <IconButton icon="search" title="Buscar en esta terminal" active={searchOpen} disabled={!activeId} onClick={() => {
               if (activeId) {
@@ -198,30 +221,9 @@ function TerminalsPanel() {
             <IconButton icon="chevron-down" title="Elegir shell predeterminado" onClick={(e) => newMenu(e.currentTarget)} />
             <IconButton icon="clear-all" title="Limpiar" onClick={() => clearTerminal(activeId)} />
           </div>
-          {terminals.map((t) => (
-            <div
-              key={t.id}
-              className={`terminal-item${t.id === activeId ? " active" : ""}${t.exited ? " exited" : ""}`}
-              onClick={() => setActiveTerminal(t.id)}
-              title={t.agent ? `Abierta por el agente · ${t.cwd}` : t.cwd}
-            >
-              <Icon name={t.agent ? "hubot" : "terminal"} />
-              <span>{terminalTitle(t, shells)}</span>
-              <button
-                type="button"
-                className="terminal-kill"
-                title="Cerrar terminal"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  void killTerminal(t.id)
-                }}
-              >
-                <Icon name="trash" />
-              </button>
-            </div>
-          ))}
         </div>
       )}
+      <div className="terminal-main">{activeId && <><TerminalSearch key={`search-${activeId}`} id={activeId} /><TerminalSurface key={activeId} id={activeId} /></>}</div>
     </div>
   )
 }

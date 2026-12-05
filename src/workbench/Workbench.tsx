@@ -46,7 +46,7 @@ import { ContextMenuHost } from "../components/ContextMenu"
 import { DialogHost } from "../components/Dialog"
 import { ImageLightbox } from "../components/ImageLightbox"
 import { Toasts } from "../components/Toasts"
-import { Icon, Spinner } from "../components/ui"
+import { Icon, Kbd, Spinner } from "../components/ui"
 import { Logo } from "../components/Logo"
 import { UpdatesHost } from "../components/Updates"
 import { startUpdates } from "../state/updates"
@@ -123,6 +123,12 @@ function SideBar() {
   )
 }
 
+const WELCOME_POINTS = [
+  { icon: "sparkle", title: "Agente en tu código", text: "Leé, editá y ejecutá con el agente sin salir de la app." },
+  { icon: "git-pull-request", title: "Cambios bajo control", text: "Revisá cada diff hunk por hunk antes de aceptarlo." },
+  { icon: "organization", title: "Todo en una ventana", text: "Chat, terminal, equipos y archivos en el mismo lugar." },
+]
+
 function NoProject() {
   const error = useProject((s) => s.error)
   const recent = useProject((s) => s.recent)
@@ -130,26 +136,102 @@ function NoProject() {
   if (accounts) return <div className="doc-page"><button type="button" className="btn" onClick={() => setAccounts(false)}><Icon name="arrow-left" /> Volver</button><AccountsEditor /></div>
   return (
     <div className="no-project">
-      <Logo size={80} className="welcome-logo-svg" />
-      <h1>Flufy</h1>
-      <p>Agente y editor en una sola app. Elegí la carpeta del proyecto para arrancar.</p>
-      {error && <div className="view-error">{error}</div>}
-      <button type="button" className="btn btn-primary btn-lg" onClick={() => void pickProject()}>
-        <Icon name="folder-opened" /> Abrir carpeta
-      </button>
-      <button type="button" className="btn" onClick={() => setAccounts(true)}><Icon name="account" /> Cuentas de IA</button>
-      {recent.length > 0 && (
-        <div className="no-project-recent">
-          <span className="no-project-recent-title">Recientes</span>
-          {recent.slice(0, 8).map((p) => (
-            <button key={p} type="button" className="no-project-recent-item" title={p} onClick={() => void openProject(p)}>
-              <Icon name="root-folder" />
-              <span className="no-project-recent-name">{basename(p)}</span>
-              <span className="no-project-recent-path">{p}</span>
+      <div className="no-project-inner">
+        <div className="no-project-glow" aria-hidden="true" />
+        <section className="welcome-hero">
+          <div className="welcome-mark"><Logo size={88} className="welcome-logo-svg" /></div>
+          <span className="welcome-kicker">Tu espacio de trabajo</span>
+          <h1>Bienvenido a <span>Flufy</span></h1>
+          <p className="welcome-lead">El agente que lee, edita y ejecuta en tu proyecto, al lado del editor. Elegí una carpeta y empezá.</p>
+          {error && <div className="view-error">{error}</div>}
+          <div className="welcome-actions">
+            <button type="button" className="btn btn-primary btn-lg" onClick={() => void pickProject()}>
+              <Icon name="folder-opened" /> Abrir carpeta
             </button>
-          ))}
+            <button type="button" className="btn btn-lg" onClick={() => setAccounts(true)}>
+              <Icon name="account" /> Cuentas de IA
+            </button>
+          </div>
+          <div className="welcome-points">
+            {WELCOME_POINTS.map((point) => (
+              <div key={point.title} className="welcome-point">
+                <span className="welcome-point-icon"><Icon name={point.icon} /></span>
+                <span>
+                  <strong>{point.title}</strong>
+                  <em>{point.text}</em>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+        {recent.length > 0 && (
+          <section className="welcome-recent">
+            <header className="welcome-recent-head">
+              <Icon name="history" />
+              <span>Proyectos recientes</span>
+            </header>
+            <div className="welcome-recent-grid">
+              {recent.slice(0, 6).map((p) => (
+                <button key={p} type="button" className="welcome-recent-card" title={p} onClick={() => void openProject(p)}>
+                  <span className="welcome-recent-icon"><Icon name="root-folder" /></span>
+                  <span className="welcome-recent-text">
+                    <strong>{basename(p)}</strong>
+                    <em>{p}</em>
+                  </span>
+                  <Icon name="arrow-right" className="welcome-recent-go" />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        <p className="welcome-hint">
+          Atajos: <Kbd>Ctrl</Kbd> <Kbd>J</Kbd> panel inferior · <Kbd>Ctrl</Kbd> <Kbd>Shift</Kbd> <Kbd>A</Kbd> sesiones
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function Startup() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 15000)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div className="workbench">
+      <TitleBar />
+      <div className="startup">
+        <div className="startup-inner">
+          <Logo size={72} className="welcome-logo-svg pulse" />
+          <Spinner size={18} />
+          <h2>Conectando con el motor de IA…</h2>
+          <p>{slow ? "Está tardando más de lo normal. Podés reintentar sin cerrar la app." : "La primera vez puede tardar unos segundos."}</p>
+          {slow && <button type="button" className="btn btn-sm" onClick={() => void loadAgentMeta()}><Icon name="refresh" /> Reintentar</button>}
         </div>
-      )}
+      </div>
+      <UpdatesHost />
+      <DialogHost />
+      <Toasts />
+    </div>
+  )
+}
+
+function EngineError({ message }: { message: string }) {
+  return (
+    <div className="workbench">
+      <TitleBar />
+      <div className="startup">
+        <div className="startup-inner">
+          <Logo size={72} className="welcome-logo-svg" />
+          <h2>No pudimos conectar con el motor</h2>
+          <p className="startup-error">{message}</p>
+          <button type="button" className="btn btn-primary" onClick={() => void loadAgentMeta()}><Icon name="refresh" /> Reintentar</button>
+        </div>
+      </div>
+      <UpdatesHost />
+      <DialogHost />
+      <Toasts />
     </div>
   )
 }
@@ -157,6 +239,7 @@ function NoProject() {
 export function Workbench() {
   const studioMode = useStudio(s => s.mode)
   const modelsLoaded = useAgent((s) => s.modelsLoaded)
+  const modelsError = useAgent((s) => s.modelsError)
   const modelCount = useAgent((s) => s.models.length)
   const [setup, setSetup] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -199,7 +282,11 @@ export function Workbench() {
       </div>
     )
 
-  if (setup || !modelsLoaded || modelCount === 0) return (
+  if (!modelsLoaded) {
+    return modelsError ? <EngineError message={modelsError} /> : <Startup />
+  }
+
+  if (setup || modelCount === 0) return (
     <div className="workbench">
       <TitleBar />
       <AccountsEditor onboarding onContinue={() => setSetup(false)} />

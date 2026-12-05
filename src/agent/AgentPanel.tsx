@@ -63,7 +63,7 @@ async function startMissionDraft(sessionId: string | null, root: string | null):
   }
 }
 
-export function SessionPane({ sessionId, variant, onPreviewOpen, emptyState, preferences }: { sessionId: string | null; variant: "panel" | "editor"; onPreviewOpen?: () => void; emptyState?: ReactNode; preferences?: ReactNode }) {
+export function SessionPane({ sessionId, variant, emptyState, preferences }: { sessionId: string | null; variant: "panel" | "editor"; emptyState?: ReactNode; preferences?: ReactNode }) {
   const session = useAgent((s) => s.allSessions.find((x) => x.id === sessionId) ?? null)
   const status = useAgent((s) => (sessionId ? (s.statuses[sessionId]?.type ?? "idle") : "idle"))
   const retry = useAgent((s) => (sessionId ? s.statuses[sessionId] : undefined))
@@ -189,8 +189,8 @@ export function SessionPane({ sessionId, variant, onPreviewOpen, emptyState, pre
         <div className="agent-welcome">
           <div className="agent-welcome-hero">
             <Logo size={48} className="agent-logo-svg" />
-            <h2>¿Qué hacemos en {projectName(root)}?</h2>
-            <p>El agente lee y edita el código con vos. Lo que cambie lo ves en el editor al instante y lo revisás hunk por hunk.</p>
+            <h2>{root ? `¿Qué hacemos en ${projectName(root)}?` : "¿Qué querés hacer?"}</h2>
+            <p>{root ? "El agente lee y edita el código con vos. Lo que cambie lo ves en el editor al instante y lo revisás hunk por hunk." : "Abrí una carpeta para empezar o elegí una idea de abajo para ver cómo trabaja el agente."}</p>
           </div>
           <div className="agent-suggestions">
             {SUGGESTIONS.map((s) => (
@@ -308,7 +308,7 @@ export function SessionPane({ sessionId, variant, onPreviewOpen, emptyState, pre
                 <button type="button" className="btn btn-xs" onClick={() => setMissionHintDismissed(true)}>Ahora no</button>
               </div>
             )}
-            <Composer sessionId={sessionId} busy={busy} compact={variant === "panel"} usage={usage} onPreviewOpen={onPreviewOpen} preferences={preferences} />
+            <Composer sessionId={sessionId} busy={busy} compact={variant === "panel"} usage={usage} preferences={preferences} />
           </>
         )}
       </div>
@@ -396,7 +396,7 @@ export function AgentPanel({ previewOpen = false, onPreviewOpen = () => {}, onPr
       )}
       <div className={`agent-body${previewOpen && previewIdentity ? " with-preview" : ""}`}>
         <div className="agent-chat-col">
-          {teamChatId ? <TeamChat key={teamChatId} chatId={teamChatId} /> : <SessionPane sessionId={activeId} variant="panel" onPreviewOpen={onPreviewOpen} />}
+          {teamChatId ? <TeamChat key={teamChatId} chatId={teamChatId} /> : <SessionPane sessionId={activeId} variant="panel" />}
         </div>
         {previewOpen && previewIdentity && (
           <PreviewFloatingEditor key={previewIdentityKey(previewIdentity)} identity={previewIdentity} onClose={onPreviewClose} onBrowseDesigns={() => setLibraryProject(root)} openRequest={previewRequest} />
