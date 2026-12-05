@@ -15,6 +15,7 @@ import {
 import { loadJson, projectKey, saveJson } from "../lib/persist"
 import { call, isTauri } from "../lib/tauri"
 import { normalizePath, relativePath, samePath, toFileUrl } from "../lib/paths"
+import { sanitizeGeneratedTitle, titleFromText } from "../lib/session-title"
 import { notify } from "./toasts"
 import { clearApprovalFailed, permissionNeedsResponse, setApprovalForSession, useApprovals } from "./approvals"
 import { chooseAvailableModel, hasAccount, modelAvailable, modelVisible } from "../lib/providers"
@@ -917,6 +918,7 @@ function handleEvent(e: ServerEvent, directory?: string) {
     case "session.idle":
       if (statusMirror[p.sessionID as string] && statusMirror[p.sessionID as string] !== "idle")
         applyStatus(p.sessionID as string, { type: "idle" })
+      void maybeTitle(p.sessionID as string)
       break
     case "session.error": {
       const err = p.error as { name?: string; data?: { message?: string } } | undefined
@@ -1373,6 +1375,31 @@ function appendQueuedUserMessage(sessionId: string, messageId: string, text: str
   })
 }
 
+// Título de la conversación: se pone uno determinista desde el primer mensaje
+// para que nunca quede «New session - fecha», y al terminar el turno se intenta
+// mejorarlo con el modelo de la sesión. Si falla, se reintenta en el próximo
+// turno con el modelo vigente (que el usuario puede haber cambiado).
+const pendingTitles = new Map<string, { text: string; model: ModelRef; dirty: boolean }>()
+const titling = new Set<string>()
+
+async function maybeTitle(id: string): Promise<void> {
+  const pending = pendingTitles.get(id)
+  if (!pending || !pending.dirty || titling.has(id)) return
+  pending.dirty = false
+  titling.add(id)
+  try {
+    const { generateTitle } = await import("../lib/ai")
+    const title = sanitizeGeneratedTitle(await generateTitle(pending.text, pending.model))
+    if (!title) return
+    await renameSession(id, title)
+    pendingTitles.delete(id)
+  } catch {
+    // Queda el título determinista; se reintenta en el próximo turno.
+  } finally {
+    titling.delete(id)
+  }
+}
+
 export async function sendPrompt(
   text: string,
   root: string | null,
@@ -1393,6 +1420,13 @@ export async function sendPrompt(
   if (!s.modelsLoaded || s.modelsError) throw new Error("No se pudieron verificar las cuentas de IA. Recargá los modelos desde Cuentas de IA.")
   if (!modelAvailable(s.models, s.model)) throw new Error("Conectá ChatGPT u OpenCode desde Cuentas de IA y elegí un modelo disponible.")
   const id = await ensurePromptSession(root, sessionId)
+  if (!sessionId) {
+    pendingTitles.set(id, { text, model: s.model, dirty: true })
+    void renameSession(id, titleFromText(text)).catch(() => undefined)
+  } else {
+    const pending = pendingTitles.get(id)
+    if (pending) pendingTitles.set(id, { ...pending, model: s.model, dirty: true })
+  }
   if (!sessionId && isTauri && id) {
     const pendingBrowser = sessionRuntime(runtimeKey).browserChoice
     if (pendingBrowser) {

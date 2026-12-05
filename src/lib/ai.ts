@@ -1,5 +1,5 @@
 import type { Part, Session } from "@opencode-ai/sdk"
-import { api, client } from "./opencode"
+import { api, client, type ModelRef } from "./opencode"
 import { gitRangeContext, gitStagedContext } from "./git"
 import { HELPER_TITLE_PREFIX, selectedVariant, useAgent } from "../state/agent"
 import { parseReview, type ReviewResult } from "./reviewResult"
@@ -43,6 +43,36 @@ export async function oneShot(label: string, prompt: string, system: string): Pr
     const reply = cleanReply(text)
     if (!reply) throw new Error("el modelo no devolvió texto")
     return reply
+  } finally {
+    void client.session.delete({ path: { id: session.id } }).catch(() => undefined)
+  }
+}
+
+const TITLE_SYSTEM = [
+  "Generás el título de una conversación a partir del primer mensaje del usuario.",
+  "Respondé SOLO con el título: 3 a 6 palabras, sin comillas, sin markdown y sin punto final.",
+  "Usá el idioma del mensaje. No expliques ni agregues nada más.",
+].join(" ")
+
+/** Título de conversación con el modelo elegido por el usuario (llamada corta y sin herramientas). */
+export async function generateTitle(text: string, model: ModelRef): Promise<string> {
+  const created = await client.session.create({ body: { title: `${HELPER_TITLE_PREFIX}titulo` } })
+  const session = created.data as Session | undefined
+  if (!session) throw new Error("no se pudo crear la sesión auxiliar")
+  try {
+    const tools = await disabledTools()
+    const res = await client.session.prompt({
+      path: { id: session.id },
+      body: { model, system: TITLE_SYSTEM, tools, parts: [{ type: "text", text: (text || "").slice(0, 1500) }] },
+    })
+    const data = res.data as { parts?: Part[] } | undefined
+    const reply = (data?.parts ?? [])
+      .filter((p): p is Extract<Part, { type: "text" }> => p.type === "text" && !p.synthetic)
+      .map((p) => p.text)
+      .join("\n")
+    const out = cleanReply(reply)
+    if (!out) throw new Error("el modelo no devolvió texto")
+    return out
   } finally {
     void client.session.delete({ path: { id: session.id } }).catch(() => undefined)
   }
