@@ -68,8 +68,8 @@ import { pendingInboxCount, useAgentProfile } from "../state/agentProfile"
 const VIEWS: Array<{ id: ViewId; icon: string; title: string; keys: string }> = [
   { id: "explorer", icon: "files", title: "Explorador", keys: "Ctrl+Shift+E" },
   { id: "search", icon: "search", title: "Buscar", keys: "Ctrl+Shift+F" },
-  { id: "scm", icon: "source-control", title: "Control de código", keys: "Ctrl+Shift+G" },
   { id: "agents", icon: "comment-discussion", title: "Sesiones del agente", keys: "Ctrl+Shift+A" },
+  { id: "scm", icon: "source-control", title: "Control de código", keys: "Ctrl+Shift+G" },
   { id: "profile", icon: "account", title: "Flufy Bots", keys: "" },
   { id: "teams", icon: "checklist", title: "Equipos IA", keys: "" },
   { id: "prs", icon: "git-pull-request", title: "Pull requests", keys: "" },
@@ -696,14 +696,17 @@ export function StatusBar() {
         <DesktopStatusItem />
         <QuotaStatus />
         <FallbackModels />
-        {zoom !== 1 && (
-          <StatusItem
-            icon="zoom-in"
-            label={`${Math.round(zoom * 100)}%`}
-            title="Zoom de la interfaz (Ctrl+= / Ctrl+-). Clic para restablecer"
-            onClick={() => useZoom.getState().reset()}
-          />
-        )}
+        <StatusItem
+          icon="zoom-in"
+          label={`${Math.round(zoom * 100)}%`}
+          title="Zoom de la interfaz"
+          onClick={(e) => openMenuAt(e.currentTarget, [
+            { label: "Aumentar zoom", icon: "zoom-in", keys: "ctrl+=", run: () => useZoom.getState().zoomIn() },
+            { label: "Reducir zoom", icon: "zoom-out", keys: "ctrl+-", run: () => useZoom.getState().zoomOut() },
+            { separator: true },
+            { label: "Restablecer zoom (100%)", icon: "screen-normal", keys: "ctrl+0", run: () => useZoom.getState().reset() },
+          ])}
+        />
         <StatusItem
           icon="sparkle"
           label={modelName}

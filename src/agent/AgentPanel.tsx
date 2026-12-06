@@ -349,13 +349,6 @@ export function AgentPanel({ previewOpen = false, onPreviewOpen = () => {}, onPr
           )}
           {!teamChatId && (activeId ? (
             <IconButton
-              icon="rocket"
-              title="Convertir esta conversación en una misión de Flufy Bots"
-              onClick={() => void startMissionDraft(activeId, root)}
-            />
-          ) : null)}
-          {!teamChatId && (activeId ? (
-            <IconButton
               icon="multiple-windows"
               title="Sacar el chat como burbuja flotante"
               onClick={() => void bubbleOut(activeId)}
@@ -367,7 +360,6 @@ export function AgentPanel({ previewOpen = false, onPreviewOpen = () => {}, onPr
               onClick={() => void bubbleDraft()}
             />
           ))}
-          {root && <button type="button" className="btn btn-xs" title="Ver los diseños guardados del proyecto" onClick={() => setLibraryProject(root)}><Icon name="library" /> Diseños</button>}
           <IconButton icon="add" title="Nuevo chat (Ctrl+Alt+N)" onClick={(e) => openMenuAt(e.currentTarget, [
             { label: "Chat normal", icon: "comment-discussion", run: () => { useTeams.setState({ activeChatId: null }); newSession() } },
             { label: "Modo equipo", icon: "organization", run: () => void newTeamChat() },
@@ -378,14 +370,6 @@ export function AgentPanel({ previewOpen = false, onPreviewOpen = () => {}, onPr
             active={focusChat}
             onClick={() => useLayout.getState().toggleFocusChat()}
           />
-          {!teamChatId && previewIdentity && (
-            <IconButton
-              icon="browser"
-              title={previewOpen ? "Ocultar previsualización editable" : "Abrir previsualización editable"}
-              active={previewOpen}
-              onClick={() => (previewOpen ? onPreviewClose() : onPreviewOpen())}
-            />
-          )}
           <IconButton icon="close" title="Ocultar panel del agente (Ctrl+Alt+B)" onClick={() => useLayout.getState().toggleAgent(false)} />
         </div>
       </div>
