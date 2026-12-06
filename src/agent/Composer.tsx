@@ -31,13 +31,14 @@ import { basename, joinPath, relativePath } from "../lib/paths"
 import { modelKey } from "../lib/opencode"
 import { parseVoiceCommand } from "../lib/voice-text"
 import { applyVoiceCommand } from "../state/auto-speech"
-import { windowLabel } from "../lib/windows"
+import { isBubbleWindow, windowLabel } from "../lib/windows"
 import { clock, formatTokens, percent } from "../lib/format"
 import { FileIcon, Highlighted, Icon, Kbd } from "../components/ui"
 import { openImage } from "../state/lightbox"
 import { useVoiceRecorder } from "../lib/recorder"
 import { desktopTranscribe } from "../lib/transcribe"
-import { call, errorMessage } from "../lib/tauri"
+import { call, errorMessage, isTauri } from "../lib/tauri"
+import { useStudio } from "../state/studio"
 import { draftRuntimeKey, patchSessionRuntime, sessionRuntime, useSessionRuntime } from "../state/session-runtime"
 import { registerPendingInput } from "../lib/pending-input"
 import { BrowserWorkspace } from "./BrowserWorkspace"
@@ -133,6 +134,11 @@ export function Composer({
   const root = useProject((s) => s.root)
   const runtimeKey = sessionId ?? draftRuntimeKey(root, windowLabel())
   const runtime = useSessionRuntime(runtimeKey)
+  const mode = useStudio(s => s.mode)
+  const childSession = useAgent(s => !!sessionId && s.allSessions.some(session => session.id === sessionId && !!session.parentID))
+  const showAdaptiveContext = import.meta.env.DEV && isTauri && mode === "code"
+    && !isBubbleWindow() && !childSession && !(sessionId && isTeamSession(sessionId))
+  const adaptiveContext = runtime.adaptiveContext === true
   const autoSpeech = runtime.autoSpeech === true
   const globalContext = useAgent((s) => s.context)
   const context = runtime.context ?? globalContext
@@ -623,6 +629,16 @@ export function Composer({
             <Icon name="library" />
             <span>{memoryOn ? "Memoria" : "Sin memoria"}</span>
           </button>
+          {showAdaptiveContext && <button
+            type="button"
+            className={`composer-pill memory-pill${adaptiveContext ? " on" : ""}`}
+            aria-pressed={adaptiveContext}
+            title={adaptiveContext ? "Activo · Resume turnos antiguos en chats largos. Clic para desactivar." : "Experimental · Resume turnos antiguos para reducir tokens. Clic para activar en este chat."}
+            onClick={() => patchSessionRuntime(runtimeKey, { adaptiveContext: !adaptiveContext })}
+          >
+            <Icon name="fold" />
+            <span>Contexto adaptativo</span>
+          </button>}
           <button
             type="button"
             className={`composer-pill voice-pill${autoSpeech ? " on" : ""}`}
