@@ -18,6 +18,14 @@ fn wait_for_live(app: &tauri::AppHandle) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+fn wait_for_session_idle(app: &tauri::AppHandle, session: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while crate::live::busy_sessions(app).iter().any(|(id, _)| id == session) {
+        assert!(Instant::now() < deadline, "OpenCode session did not become idle: {session}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
 /// Contract for tests/fallback-native.mjs:
 /// - GUILLE_FALLBACK_PHASE=prepare|resume|reopen; same GUILLE_FALLBACK_APP_ID
 ///   (com.guillecode.fallback-test-<unique>) and GUILLE_TEAM_TEST_REPO each phase.
@@ -739,6 +747,9 @@ fn plan_v2_team_scenario(app: &AppHandle, repo: &str) {
             assert!(blocked.tasks.is_empty());
             assert!(!blocked.plan_v2.validation.unwrap().valid);
             assert_eq!(blocked.plan_v2.rejected_proposals.len(),3);
+            if let Some(session) = blocked.plan_session_id.as_deref() {
+                wait_for_session_idle(app, session);
+            }
         }
         return;
     }
