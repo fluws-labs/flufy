@@ -123,7 +123,7 @@ test("un chat normal muestra el traspaso y permite abrir el equipo o volver al o
   await expect(page.locator(".team-space")).toContainText("Filtro de consultas")
   await page.screenshot({ path: test.info().outputPath("chat-delega-equipo.png") })
   await page.getByRole("button", { name: "Código", exact: true }).click()
-  const origin = page.getByRole("button", { name: /Investigación/ }).first()
+  const origin = page.getByRole("button", { name: "Volver al chat de origen", exact: true })
   await expect(origin).toBeVisible()
   await origin.click()
   await expect(page.locator(".team-chat-header")).toHaveCount(0)

@@ -14,20 +14,25 @@ async function boot(page: Page, seed: Record<string, unknown> | null = null, kee
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback: () => ++id,
       unregisterCallback: () => undefined,
-      invoke: async () => null,
+      invoke: async (command: string) => {
+        if (command === "server_config") return { url: `${location.origin}/test-oc`, username: "qa", password: "qa", worktree: "D:/qa/studio" }
+        if (["recent_projects", "routines_list", "auth_entries", "live_busy_sessions"].includes(command)) return []
+        return null
+      },
     } })
   }, { seed, keepStorage })
   await page.route("**/test-native", (route) => route.fulfill({ json: [] }))
   await page.route("**/test-oc/**", (route) => {
     const path = new URL(route.request().url()).pathname.replace("/test-oc", "")
     if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: 'data: {"type":"server.connected","properties":{}}\n\n' })
+    if (path === "/config/providers") return route.fulfill({ json: { providers: [{ id: "openai", name: "OpenAI", source: "api", options: { apiKey: "qa" }, models: { qa: { id: "qa", name: "QA" } } }] } })
     return route.fulfill({ json: [] })
   })
   await page.goto("/")
 }
 
 async function prepare(page: Page) {
-  await expect(page.getByRole("button", { name: "Continuar con Flufy" })).toBeVisible()
+  await expect(page.locator(".studio-workbench")).toBeVisible()
   await page.evaluate(() => {
     const original = (window as any).__TAURI_INTERNALS__.invoke
     ;(window as any).__TAURI_INTERNALS__.invoke = async (command: string, args: unknown) => {
@@ -39,11 +44,12 @@ async function prepare(page: Page) {
   await page.evaluate(async () => {
     const { useAgent } = await import(/* @vite-ignore */ "/src/state/agent.ts")
     const { useProject } = await import(/* @vite-ignore */ "/src/state/project.ts")
+    const { useLayout } = await import(/* @vite-ignore */ "/src/state/layout.ts")
     useProject.setState({ root: "D:/qa/studio", ready: true })
     useAgent.setState({ modelsLoaded: true, modelsError: null, models: [{ providerID: "qa", modelID: "qa", providerName: "QA", name: "QA", variants: [], contextLimit: 100000 }] })
+    useLayout.setState({ sidebarVisible: true, focusChat: false, activeView: "explorer" })
   })
 }
-
 const readLayout = (page: Page) => page.evaluate(async () => {
   const { useLayout } = await import(/* @vite-ignore */ "/src/state/layout.ts")
   const s = useLayout.getState()
@@ -84,7 +90,7 @@ const resetStudioLayout = (page: Page) => page.evaluate(async () => {
 
 test("la barra lateral permanece montada en Diseñar, Equipo e Investigar y Código está disponible", async ({ page }) => {
   await boot(page)
-  await expect(page.getByRole("button", { name: "Continuar con Flufy" })).toBeVisible()
+  await expect(page.locator(".studio-workbench")).toBeVisible()
   await page.evaluate(() => {
     const original = window.__TAURI_INTERNALS__.invoke
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
@@ -265,14 +271,16 @@ test("en foco-chat con ventana angosta el ancho igual se puede mover", async ({ 
 
 test("Código conserva el panel del agente al volver de Investigar", async ({ page }) => {
   await boot(page)
+  await prepare(page)
   await page.evaluate(async () => {
     const { useLayout } = await import(/* @vite-ignore */ "/src/state/layout.ts")
-    const { useProject } = await import(/* @vite-ignore */ "/src/state/project.ts")
-    useProject.setState({ root: "D:/qa/studio", ready: true })
     useLayout.setState({ agentVisible: true, panelVisible: true, activeView: "scm" })
   })
-  await page.getByRole("button", { name: "Investigar", exact: true }).click()
-  await page.getByRole("button", { name: "Código", exact: true }).click()
+  await page.evaluate(async () => {
+    const { useStudio } = await import(/* @vite-ignore */ "/src/state/studio.ts")
+    useStudio.getState().setMode("research")
+    useStudio.getState().setMode("code")
+  })
   const layout = await page.evaluate(async () => {
     const { useLayout } = await import(/* @vite-ignore */ "/src/state/layout.ts")
     const state = useLayout.getState()

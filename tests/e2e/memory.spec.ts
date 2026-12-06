@@ -83,7 +83,7 @@ async function setup(page: Page) {
   await page.goto("/")
 }
 
-const composerPill = (page: Page) => page.locator(".agent-panel .memory-pill")
+const composerPill = (page: Page) => page.locator(".agent-panel").getByRole("button", { name: /^(Memoria|Sin memoria)$/ })
 
 test("toggle de memoria por conversación, encendido por defecto", async ({ page }) => {
   await setup(page)

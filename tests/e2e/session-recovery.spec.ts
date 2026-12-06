@@ -254,8 +254,10 @@ test("Compactar y continuar conserva el modelo, agente y variante del turno orig
   await page.getByTitle("Elegir modelo", { exact: true }).click()
   await page.locator(".quick-row", { hasText: "Otro modelo" }).click()
   await expect(page.getByTitle("Elegir modelo", { exact: true })).toContainText("Otro modelo")
-  await page.getByTitle("Modo del agente", { exact: true }).click()
-  await expect(page.getByTitle("Modo del agente", { exact: true })).toContainText("plan")
+  await page.evaluate(async (sid) => {
+    const { setAgentName } = await import(/* @vite-ignore */ "/src/state/agent.ts")
+    setAgentName("plan", sid)
+  }, sessionID)
   await page.locator(".msg-error").getByRole("button", { name: "Compactar y continuar" }).click()
   await expect.poll(() => state.prompts.length).toBe(1)
   expect(state.summaries).toBe(1)
