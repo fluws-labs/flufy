@@ -27,6 +27,17 @@ const env = { ...process.env, USERPROFILE: profile, HOME: profile, APPDATA: prof
 }
 for (const key of Object.keys(env)) if (/API_KEY|TOKEN|SECRET|PASSWORD|TAURI_SIGNING/.test(key)) delete env[key]
 mkdirSync(env.OPENCODE_CONFIG_DIR, { recursive: true })
+const engineVersion = JSON.parse(readFileSync("scripts/release-config.json", "utf8")).engineVersion
+function seedPluginDependencies(directory) {
+  const pkg = { name: "guillecode-upgrade-test", version: "1.0.0", private: true, dependencies: { "@opencode-ai/plugin": engineVersion } }
+  const lock = { name: pkg.name, version: pkg.version, lockfileVersion: 3, requires: true, packages: { "": { name: pkg.name, version: pkg.version, dependencies: pkg.dependencies }, "node_modules/@opencode-ai/plugin": { version: engineVersion } } }
+  mkdirSync(join(directory, "node_modules", "@opencode-ai", "plugin"), { recursive: true })
+  writeFileSync(join(directory, "package.json"), JSON.stringify(pkg))
+  writeFileSync(join(directory, "package-lock.json"), JSON.stringify(lock))
+  writeFileSync(join(directory, "node_modules", "@opencode-ai", "plugin", "package.json"), JSON.stringify({ name: "@opencode-ai/plugin", version: engineVersion }))
+}
+seedPluginDependencies(profile)
+seedPluginDependencies(env.OPENCODE_CONFIG_DIR)
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 // Elevated RunAsUser delegates to Explorer. That process does not inherit this
 // harness's isolated profile/env, even when GetShellWindow succeeds. Never
@@ -81,7 +92,7 @@ try {
   const executable = join(installed, "guillecode-upgrade-test.exe")
   app = spawn(executable, ["--hidden"], { env, windowsHide: true, stdio: "ignore" })
   await healthy()
-  // A fresh profile installs the engine's plugin dependencies on first use.
+  // The isolated profile already has the engine plugin dependency; this gate tests signed upgrade preservation, not npm registry access.
   const session = await hub("/oc/session", { method: "POST", body: JSON.stringify({ title: "native-upgrade-preserved" }) }, 120000)
   // Let the frontend normalize defaults, then compare the actual preferences.
   await delay(1500)
