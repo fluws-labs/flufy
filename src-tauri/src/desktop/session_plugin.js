@@ -30,4 +30,5 @@ export const DesktopSession = async () => {
   }
 }
 
+// OpenCode v1 loads file plugins through this default-export contract.
 export default { id: "guillecode-desktop-session", server: DesktopSession }

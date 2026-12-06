@@ -234,7 +234,7 @@ fn native_team_end_to_end() {
     wait_for_live(app.handle());
     start(app.handle());
     crate::approvals::start(app.handle());
-    crate::approvals::approvals_set(app.handle().clone(), false);
+    crate::approvals::approvals_set(app.handle().clone(), true);
     let data_dir = app.path().app_data_dir().unwrap();
     let handle = app.handle().clone();
     let (tx, rx) = std::sync::mpsc::channel();
