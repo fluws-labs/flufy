@@ -1228,7 +1228,7 @@ body.resizing-y * {
   background: radial-gradient(ellipse at center, rgba(124, 140, 255, 0.22), transparent 70%);
   pointer-events: none;
 }
-.welcome-hero {
+.no-project-hero {
   position: relative;
   width: 100%;
   display: flex;

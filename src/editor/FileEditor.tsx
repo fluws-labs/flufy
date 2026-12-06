@@ -28,7 +28,7 @@ import { readBase64 } from "../lib/fs"
 import { relativePath } from "../lib/paths"
 import { errorMessage } from "../lib/tauri"
 import { Icon, Spinner } from "../components/ui"
-import { markdownView, useMarkdownViews } from "./markdownViews"
+import { markdownView, setMarkdownView, useMarkdownViews } from "./markdownViews"
 import { MarkdownPreview } from "./MarkdownPreview"
 
 const DIAGNOSTIC_SEVERITY: Record<Finding["severity"], Diagnostic["severity"]> = { alta: "error", media: "warning", baja: "info" }
@@ -112,6 +112,7 @@ function ImagePreview({ path }: { path: string }) {
 export function FileEditor({ groupId, path, visible }: { groupId: string; path: string | null; visible: boolean }) {
   const reading = useStudio(s => s.readOnly)
   const containerRef = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const currentPath = useRef<string | null>(null)
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "binary" | "error">("idle")
@@ -125,7 +126,13 @@ export function FileEditor({ groupId, path, visible }: { groupId: string; path: 
   const image = path ? isRasterImage(path) && !content : false
   const root = useProject((s) => s.root)
   useMarkdownViews((s) => s.projects)
-  const preview = !!path && markdownView(root, path) === "preview"
+  useEffect(() => {
+    if (!path || !reveal || reveal.tabId !== tabId({ kind: "file", path })) return
+    if (markdownView(root, path) !== "code") setMarkdownView(root, path, "code")
+  }, [reveal, path, root])
+  const view = path ? markdownView(root, path) : "code"
+  const preview = view === "preview"
+  const split = view === "split"
   const previewRef = useRef(preview)
   previewRef.current = preview
 
@@ -238,15 +245,45 @@ export function FileEditor({ groupId, path, visible }: { groupId: string; path: 
 
   const repo = path ? repoForPath(path) : null
 
+  useEffect(() => {
+    if (!split) return
+    const view = viewRef.current
+    const preview = bodyRef.current?.querySelector<HTMLElement>(".markdown-preview")
+    if (!view || !preview) return
+    const source = view.scrollDOM
+    const total = view.state.doc.lines
+    let syncing = false
+    const release = () => requestAnimationFrame(() => { syncing = false })
+    const followSource = () => {
+      if (syncing) return
+      syncing = true
+      const block = view.lineBlockAtHeight(source.scrollTop)
+      const line = view.state.doc.lineAt(block.from).number
+      const max = Math.max(0, preview.scrollHeight - preview.clientHeight)
+      preview.scrollTop = max * ((line - 1) / Math.max(1, total - 1))
+      release()
+    }
+    const followPreview = () => {
+      if (syncing) return
+      syncing = true
+      const max = Math.max(1, preview.scrollHeight - preview.clientHeight)
+      const line = Math.min(total, Math.max(1, Math.round((preview.scrollTop / max) * (total - 1)) + 1))
+      source.scrollTop = view.lineBlockAt(view.state.doc.line(line).from).top
+      release()
+    }
+    source.addEventListener("scroll", followSource, { passive: true })
+    preview.addEventListener("scroll", followPreview, { passive: true })
+    const initial = requestAnimationFrame(followSource)
+    return () => {
+      cancelAnimationFrame(initial)
+      source.removeEventListener("scroll", followSource)
+      preview.removeEventListener("scroll", followPreview)
+    }
+  }, [split, path, status])
+
   return (
     <div className="file-editor" style={{ display: visible ? "flex" : "none" }}>
       {path && <Breadcrumbs path={path} />}
-      {path && !image && status === "ready" && <div className="file-reading-banner">
-        <button type="button" className="btn btn-xs" aria-pressed={reading} title={reading ? "Permitir edición de todos los archivos" : "Poner todos los archivos en solo lectura"} onClick={() => useStudio.getState().setReadOnly(!reading)}>
-          <Icon name={reading ? "book" : "edit"} />{reading ? "Solo lectura" : "Editable"}
-        </button>
-        <small>{reading ? "Todos los archivos están en solo lectura. Hacé clic para habilitar la edición." : "Podés editar los archivos. Hacé clic en Editable para activar solo lectura global."}</small>
-      </div>}
       {conflict && path && (
         <div className="editor-banner warning">
           <Icon name="warning" />
@@ -268,9 +305,9 @@ export function FileEditor({ groupId, path, visible }: { groupId: string; path: 
           </button>
         </div>
       )}
-      <div className="file-editor-body">
+      <div ref={bodyRef} className={`file-editor-body${split ? " md-split" : ""}`}>
         <div ref={containerRef} className="cm-host" style={{ display: preview ? "none" : undefined, visibility: status === "ready" ? "visible" : "hidden" }} />
-        {preview && path && status === "ready" && <MarkdownPreview key={path} path={path} text={content?.toString() ?? ""} />}
+        {(preview || split) && path && status === "ready" && <MarkdownPreview key={path} path={path} text={content?.toString() ?? ""} />}
         {image && path && <ImagePreview path={path} />}
         {status === "loading" && (
           <div className="editor-overlay">

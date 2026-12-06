@@ -138,7 +138,7 @@ function NoProject() {
     <div className="no-project">
       <div className="no-project-inner">
         <div className="no-project-glow" aria-hidden="true" />
-        <section className="welcome-hero">
+        <section className="no-project-hero">
           <div className="welcome-mark"><Logo size={88} className="welcome-logo-svg" /></div>
           <span className="welcome-kicker">Tu espacio de trabajo</span>
           <h1>Bienvenido a <span>Flufy</span></h1>
