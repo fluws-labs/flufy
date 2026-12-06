@@ -59,12 +59,17 @@ pub struct LiveState {
     next_id: Mutex<u64>,
     marks: Mutex<HashMap<String, Mark>>,
     meta: Mutex<HashMap<String, Meta>>,
+    permissions: Mutex<HashMap<String, Value>>,
+    connected: Mutex<bool>,
 }
 
 pub fn start(app: &AppHandle) {
     app.manage(LiveState::default());
     let app = app.clone();
     std::thread::spawn(move || loop {
+        if let Some(state) = app.try_state::<LiveState>() {
+            *state.connected.lock().unwrap() = false;
+        }
         if let Err(e) = follow(&app) {
             log::warn!("[live] se cortó el stream de opencode: {}", e);
         }
@@ -94,6 +99,23 @@ fn follow(app: &AppHandle) -> Result<(), String> {
         handle(app, &event);
     }
     Err("opencode cerró la conexión".into())
+}
+
+#[cfg(all(test, feature = "desktop-e2e"))]
+pub(crate) fn connected(app: &AppHandle) -> bool {
+    app.try_state::<LiveState>()
+        .map(|state| *state.connected.lock().unwrap())
+        .unwrap_or(false)
+}
+
+pub(crate) fn pending_permissions(app: &AppHandle, session: Option<&str>) -> Vec<Value> {
+    let Some(state) = app.try_state::<LiveState>() else { return Vec::new() };
+    let mut permissions: Vec<_> = state.permissions.lock().unwrap().values()
+        .filter(|permission| session.map_or(true, |id| permission["sessionID"] == id))
+        .cloned()
+        .collect();
+    permissions.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    permissions
 }
 
 fn session_of(props: &Value) -> Option<String> {
@@ -131,6 +153,7 @@ fn handle(app: &AppHandle, event: &Value) {
     let props = &payload["properties"];
     let directory = event["directory"].as_str().unwrap_or_default().to_string();
     if kind == "server.connected" {
+        *app.state::<LiveState>().connected.lock().unwrap() = true;
         broadcast(app, None, &json!({ "type": "resync" }).to_string());
         return;
     }
@@ -211,6 +234,22 @@ fn track(app: &AppHandle, kind: &str, props: &Value, directory: &str) {
             if let Some(id) = props["info"]["id"].as_str() {
                 state.meta.lock().unwrap().remove(id);
                 state.marks.lock().unwrap().remove(id);
+                state.permissions.lock().unwrap().retain(|_, permission| permission["sessionID"] != id);
+            }
+        }
+        "permission.asked" => {
+            if let Some(id) = props["id"].as_str() {
+                state.permissions.lock().unwrap().insert(id.to_string(), props.clone());
+            }
+            let Some(id) = props["sessionID"].as_str() else { return };
+            let what = props["permission"].as_str().unwrap_or("una acción");
+            let pattern = props["patterns"].as_array().and_then(|p| p.first()).and_then(|p| p.as_str()).unwrap_or_default();
+            let body = if pattern.is_empty() { format!("Pide permiso: {}", what) } else { format!("Pide permiso: {} · {}", what, pattern) };
+            notify(app, Kind::Attention, id, directory, body);
+        }
+        "permission.replied" => {
+            if let Some(id) = props["requestID"].as_str().or_else(|| props["permissionID"].as_str()) {
+                state.permissions.lock().unwrap().remove(id);
             }
         }
         "session.status" => {
@@ -253,13 +292,6 @@ fn track(app: &AppHandle, kind: &str, props: &Value, directory: &str) {
             state.marks.lock().unwrap().entry(id.to_string()).or_default().error = Some(text.clone());
             notify(app, Kind::Error, id, directory, format!("Falló: {}", text));
         }
-        "permission.asked" => {
-            let Some(id) = props["sessionID"].as_str() else { return };
-            let what = props["permission"].as_str().unwrap_or("una acción");
-            let pattern = props["patterns"].as_array().and_then(|p| p.first()).and_then(|p| p.as_str()).unwrap_or_default();
-            let body = if pattern.is_empty() { format!("Pide permiso: {}", what) } else { format!("Pide permiso: {} · {}", what, pattern) };
-            notify(app, Kind::Attention, id, directory, body);
-        }
         "question.asked" => {
             let Some(id) = props["sessionID"].as_str() else { return };
             let question = props["questions"][0]["question"].as_str().unwrap_or("Tiene una pregunta");
@@ -293,12 +325,14 @@ fn finish(app: &AppHandle, id: &str, directory: &str) {
         let marks = state.marks.lock().unwrap();
         marks.values().any(|m| m.busy && same_dir(&m.directory, &dir))
     };
-    if !still_busy {
+    if !still_busy && app.try_state::<crate::term::TermState>().is_some() {
         crate::desktop::terminal::sweep_idle_agent(app, &dir);
     }
-    let capture_app = app.clone();
-    let capture_session = id.to_string();
-    std::thread::spawn(move || crate::memory::capture(&capture_app, &capture_session));
+    if app.try_state::<crate::memory::MemoryState>().is_some() {
+        let capture_app = app.clone();
+        let capture_session = id.to_string();
+        std::thread::spawn(move || crate::memory::capture(&capture_app, &capture_session));
+    }
     if !failed {
         notify(app, Kind::Done, id, directory, String::new());
     }
@@ -355,7 +389,11 @@ fn encode(text: &str) -> String {
 }
 
 fn notify(app: &AppHandle, kind: Kind, id: &str, directory: &str, body: String) {
-    if !remote::is_enabled(app) || push::device_count(app) == 0 {
+    if app.try_state::<remote::RemoteState>().is_none()
+        || app.try_state::<push::PushState>().is_none()
+        || !remote::is_enabled(app)
+        || push::device_count(app) == 0
+    {
         return;
     }
     let app = app.clone();

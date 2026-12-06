@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { create } from "zustand"
-import { replaceInFiles, searchText, type SearchQuery, type SearchResult } from "../lib/search"
+import { cancelSearch, replaceInFiles, searchTextStream, type FileMatches, type SearchQuery, type SearchResult } from "../lib/search"
 import { debounce } from "../lib/persist"
 import { basename, dirname, joinPath } from "../lib/paths"
 import { errorMessage } from "../lib/tauri"
@@ -49,6 +49,13 @@ function Toggle({ on, icon, title, onClick }: { on: boolean; icon: string; title
   )
 }
 
+function appendFile(prev: SearchResult | null, file: FileMatches): SearchResult {
+  const base = prev ?? { files: [], total: 0, truncated: false, searched: 0 }
+  const index = base.files.findIndex((item) => item.path === file.path)
+  const files = index >= 0 ? base.files.map((item, i) => (i === index ? file : item)) : [...base.files, file]
+  return { ...base, files, total: base.total + file.matches.length }
+}
+
 export function SearchView() {
   const root = useProject((s) => s.root)
   const ui = useSearchUi()
@@ -58,27 +65,48 @@ export function SearchView() {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const seq = useRef(0)
+  const active = useRef<string | null>(null)
 
   const set = (patch: Partial<SearchUi>) => useSearchUi.setState(patch)
+
+  const stop = () => {
+    const id = active.current
+    active.current = null
+    if (id) void cancelSearch(id).catch(() => undefined)
+    setLoading(false)
+  }
 
   const run = useMemo(
     () =>
       debounce((q: SearchQuery) => {
-        const id = ++seq.current
+        const previous = active.current
+        active.current = null
+        if (previous) void cancelSearch(previous).catch(() => undefined)
         if (!q.query) {
           setResult(null)
           setLoading(false)
+          setError(null)
           return
         }
+        const id = `search-${Date.now()}-${++seq.current}`
+        active.current = id
         setLoading(true)
-        searchText(q)
-          .then((r) => {
-            if (id !== seq.current) return
-            setResult(r)
-            setError(null)
-          })
-          .catch((e) => id === seq.current && setError(errorMessage(e)))
-          .finally(() => id === seq.current && setLoading(false))
+        setError(null)
+        setResult({ files: [], total: 0, truncated: false, searched: 0 })
+        searchTextStream(q, id, (event) => {
+          if (active.current !== id) return
+          if (event.kind === "file") setResult((prev) => appendFile(prev, event.file))
+          else if (event.kind === "done") {
+            active.current = null
+            setLoading(false)
+            setResult((prev) => (prev ? { ...prev, total: event.total, truncated: event.truncated, searched: event.searched } : prev))
+          }
+        }).catch((e) => {
+          if (active.current !== id) return
+          active.current = null
+          setLoading(false)
+          setError(errorMessage(e))
+        })
       }, 260),
     [],
   )
@@ -107,6 +135,12 @@ export function SearchView() {
     el.focus()
     el.select()
   }, [ui.focusNonce])
+
+  useEffect(() => () => {
+    const id = active.current
+    active.current = null
+    if (id) void cancelSearch(id).catch(() => undefined)
+  }, [])
 
   const replaceAll = async () => {
     if (!query || !result || result.files.length === 0) return
@@ -198,6 +232,7 @@ export function SearchView() {
       </div>
       <div className="search-summary">
         {loading && <Spinner size={12} />}
+        {loading && <button type="button" className="btn btn-xs" onClick={stop}>Detener</button>}
         {error && <span className="error-text">{error}</span>}
         {result && !error && (
           <span>

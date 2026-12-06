@@ -15,6 +15,7 @@ import {
 import { useAgent, addContext, focusComposer } from "../state/agent"
 import { decorationFor, repoForPath, statusEntryFor, useGit } from "../state/git"
 import { useLayout } from "../state/layout"
+import { useStudio } from "../state/studio"
 import { useProject } from "../state/project"
 import { useRoutines } from "../state/routines"
 import { useSessionMark } from "../state/unseen"
@@ -221,7 +222,9 @@ function GroupActions({ group, tab }: { group: Group; tab: Tab | null }) {
   const root = useProject((s) => s.root)
   useMarkdownViews((s) => s.projects)
   const path = tab?.input.kind === "file" ? tab.input.path : null
-  const preview = path ? markdownView(root, path) === "preview" : false
+  const view = path ? markdownView(root, path) : "code"
+  const markdownLabel = view === "split" ? "Dividido" : view === "preview" ? "Vista" : "Código"
+  const reading = useStudio((s) => s.readOnly)
   const status = path ? statusEntryFor(path) : null
   return (
     <div className="tabs-actions">
@@ -246,11 +249,23 @@ function GroupActions({ group, tab }: { group: Group; tab: Tab | null }) {
           }}
         />
       )}
+      {path && (
+        <IconButton
+          icon={reading ? "book" : "edit"}
+          title={reading ? "Permitir edición de todos los archivos" : "Poner todos los archivos en solo lectura"}
+          active={reading}
+          onClick={() => useStudio.getState().setReadOnly(!reading)}
+        />
+      )}
       {path && isMarkdown(path) && (
         <IconButton
-          icon={preview ? "code" : "open-preview"}
-          title={preview ? "Vista previa · Cambiar a Código" : "Código · Cambiar a Vista previa"}
-          onClick={() => setMarkdownView(root, path, preview ? "code" : "preview")}
+          icon={view === "split" ? "split-horizontal" : view === "preview" ? "open-preview" : "code"}
+          title={`Markdown: ${markdownLabel}. Clic para elegir Código, Vista o Dividido`}
+          onClick={(e) => openMenuAt(e.currentTarget, [
+            { label: "Código", icon: view === "code" ? "check" : "code", run: () => setMarkdownView(root, path, "code") },
+            { label: "Vista de lectura", icon: view === "preview" ? "check" : "open-preview", run: () => setMarkdownView(root, path, "preview") },
+            { label: "Pantalla dividida", icon: view === "split" ? "check" : "split-horizontal", run: () => setMarkdownView(root, path, "split") },
+          ])}
         />
       )}
       {tab && <IconButton icon="split-horizontal" title="Mover al grupo de la derecha" onClick={() => moveTabToNextGroup(tab.id)} />}

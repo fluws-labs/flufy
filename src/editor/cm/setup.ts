@@ -60,7 +60,7 @@ export function detectIndent(text: string): string {
   return " ".repeat(bestSpaces?.[0] ?? 2)
 }
 
-export function baseExtensions(opts: { indent: string; readOnly?: boolean; extra?: Extension[] }): Extension[] {
+export function baseExtensions(opts: { indent: string; readOnly?: boolean; wrap?: boolean; extra?: Extension[] }): Extension[] {
   return [
     lineNumbers(),
     highlightActiveLineGutter(),
@@ -93,7 +93,7 @@ export function baseExtensions(opts: { indent: string; readOnly?: boolean; extra
     ]),
     languageCompartment.of([]),
     readOnlyCompartment.of(EditorState.readOnly.of(opts.readOnly ?? false)),
-    wrapCompartment.of([]),
+    wrapCompartment.of(opts.wrap ? EditorView.lineWrapping : []),
     editorTheme,
     gitGutter(),
     inlineBlame(),

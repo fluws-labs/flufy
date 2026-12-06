@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   abortSession,
   addContext,
-  BUBBLE_AGENT,
   currentModelInfo,
   DRAFT_TAB,
   findCommand,
@@ -10,7 +9,6 @@ import {
   selectedVariant,
   sendPrompt,
   startPreviewTask,
-  setAgentName,
   setMemory,
   setModel,
   setVariant,
@@ -21,7 +19,6 @@ import {
   type ContextUsage,
 } from "../state/agent"
 import { setApprovalForSession, useApprovals } from "../state/approvals"
-import { bubbleDraft, bubbleOut } from "../state/bubbles"
 import { isTeamSession } from "../team/session-index"
 import { openEditor, useEditors } from "../state/editors"
 import { CHATGPT } from "../state/accounts"
@@ -32,7 +29,6 @@ import { notify } from "../state/toasts"
 import { rankFuzzy } from "../lib/fuzzy"
 import { basename, joinPath, relativePath } from "../lib/paths"
 import { modelKey } from "../lib/opencode"
-import { localModelUsesAgent } from "../lib/localModels"
 import { parseVoiceCommand } from "../lib/voice-text"
 import { applyVoiceCommand } from "../state/auto-speech"
 import { isBubbleWindow, windowLabel } from "../lib/windows"
@@ -41,7 +37,8 @@ import { FileIcon, Highlighted, Icon, Kbd } from "../components/ui"
 import { openImage } from "../state/lightbox"
 import { useVoiceRecorder } from "../lib/recorder"
 import { desktopTranscribe } from "../lib/transcribe"
-import { call, errorMessage } from "../lib/tauri"
+import { call, errorMessage, isTauri } from "../lib/tauri"
+import { useStudio } from "../state/studio"
 import { draftRuntimeKey, patchSessionRuntime, sessionRuntime, useSessionRuntime } from "../state/session-runtime"
 import { registerPendingInput } from "../lib/pending-input"
 import { BrowserWorkspace } from "./BrowserWorkspace"
@@ -126,20 +123,22 @@ export function Composer({
   busy,
   compact,
   usage,
-  onPreviewOpen,
   preferences,
 }: {
   sessionId: string | null
   busy: boolean
   compact?: boolean
   usage?: ContextUsage | null
-  onPreviewOpen?: () => void
   preferences?: ReactNode
 }) {
   const root = useProject((s) => s.root)
   const runtimeKey = sessionId ?? draftRuntimeKey(root, windowLabel())
   const runtime = useSessionRuntime(runtimeKey)
-  const previewEnabled = runtime.previewEnabled === true
+  const mode = useStudio(s => s.mode)
+  const childSession = useAgent(s => !!sessionId && s.allSessions.some(session => session.id === sessionId && !!session.parentID))
+  const showAdaptiveContext = import.meta.env.DEV && isTauri && mode === "code"
+    && !isBubbleWindow() && !childSession && !(sessionId && isTeamSession(sessionId))
+  const adaptiveContext = runtime.adaptiveContext === true
   const autoSpeech = runtime.autoSpeech === true
   const globalContext = useAgent((s) => s.context)
   const context = runtime.context ?? globalContext
@@ -152,16 +151,6 @@ export function Composer({
   const globalVariants = useAgent((s) => s.variants)
   const variant = selectedVariant({ model, models, variants: runtime.variants ?? globalVariants })
   const modelVariants = currentModelInfo({ model, models })?.variants
-  const globalAgent = useAgent((s) => s.agentName)
-  const agents = useAgent((s) => s.agents)
-  const isBubble = isBubbleWindow()
-  const localModel = model.providerID === "ollama"
-  const simpleLocal = localModel && !localModelUsesAgent(model.modelID)
-  // La burbuja siempre es el chat de la PC: ve la pantalla y maneja la ventana
-  // elegida. Si se conservara el agente de la conversación de origen, el chat
-  // quedaría sin herramientas de escritorio y sin escena observada.
-  const agentName = simpleLocal ? "local" : isBubble ? BUBBLE_AGENT : runtime.agent ?? globalAgent
-  const shownAgent = agentName
   const commands = useAgent((s) => s.commands)
   const composerFocus = useAgent((s) => s.composerFocus)
   const draft = useAgent((s) => s.draft)
@@ -413,22 +402,6 @@ export function Composer({
     setModel({ providerID, modelID: rest.join("/") }, sessionId)
   }
 
-  const chooseAgent = async () => {
-    if (agents.length === 0) return
-    if (agents.length === 2) {
-      const other = agents.find((a) => a.name !== agentName)
-      if (other) {
-        setAgentName(other.name, sessionId)
-      }
-      return
-    }
-    const item = await pickOne(
-      agents.map((a) => ({ id: a.name, label: a.name, description: a.description, icon: a.name === agentName ? "check" : "hubot" })),
-      { title: "Agente", placeholder: "Elegí el modo del agente" },
-    )
-    if (item) setAgentName(item.id, sessionId)
-  }
-
   const chooseVariant = async () => {
     if (!modelVariants?.length) return
     const item = await pickOne(
@@ -609,12 +582,6 @@ export function Composer({
       <BrowserWorkspace key={sessionId ?? "draft"} sessionId={sessionId} />
       <div className="composer-footer">
         <div className="composer-options">
-          {!isBubble && !simpleLocal && (
-            <button type="button" className="composer-pill agent-pill" onClick={() => void chooseAgent()} title="Modo del agente">
-              <Icon name={shownAgent === "plan" ? "checklist" : "hubot"} />
-              <span>{shownAgent}</span>
-            </button>
-          )}
           <button type="button" className="composer-pill" onClick={() => void chooseModel()} title="Elegir modelo">
             <Icon name="sparkle" />
             <span className="composer-pill-text">{modelName}</span>
@@ -641,17 +608,6 @@ export function Composer({
               <Icon name="eye" />
             </button>
           )}
-          {!isBubble && (
-            <button type="button" className="composer-icon" title="Mencionar archivo (@)" onClick={() => {
-              const el = ref.current
-              const caret = el?.selectionStart ?? text.length
-              const next = `${text.slice(0, caret)}${caret > 0 && !/\s$/.test(text.slice(0, caret)) ? " " : ""}@${text.slice(caret)}`
-              updateText(next, next.length - text.slice(caret).length)
-              el?.focus()
-            }}>
-              <Icon name="mention" />
-            </button>
-          )}
           <button type="button" className="composer-icon" title="Adjuntar imagen" onClick={() => fileInput.current?.click()}>
             <Icon name="attach" />
           </button>
@@ -673,6 +629,16 @@ export function Composer({
             <Icon name="library" />
             <span>{memoryOn ? "Memoria" : "Sin memoria"}</span>
           </button>
+          {showAdaptiveContext && <button
+            type="button"
+            className={`composer-pill memory-pill${adaptiveContext ? " on" : ""}`}
+            aria-pressed={adaptiveContext}
+            title={adaptiveContext ? "Activo · Resume turnos antiguos en chats largos. Clic para desactivar." : "Experimental · Resume turnos antiguos para reducir tokens. Clic para activar en este chat."}
+            onClick={() => patchSessionRuntime(runtimeKey, { adaptiveContext: !adaptiveContext })}
+          >
+            <Icon name="fold" />
+            <span>Contexto adaptativo</span>
+          </button>}
           <button
             type="button"
             className={`composer-pill voice-pill${autoSpeech ? " on" : ""}`}
@@ -740,16 +706,6 @@ export function Composer({
         </div>
       </div>
       {root && <div className="composer-preferences">
-        {!simpleLocal && <>
-          <label className={`composer-preview-toggle${previewEnabled ? " enabled" : ""}`} title="Si está marcado, el agente prepara una previsualización antes de implementar. No vuelve a preguntarte.">
-            <input type="checkbox" checked={previewEnabled} onChange={e => patchSessionRuntime(draftKey, { previewEnabled: e.target.checked })} />
-            <span>Previsualización</span>
-          </label>
-          {previewEnabled && onPreviewOpen && sessionId && <button type="button" className="composer-preference-action" onClick={onPreviewOpen}>Ver diseño <Icon name="arrow-up-right" /></button>}
-        </>}
-        {!isBubble && !isTeamSession(approveKey) && <button type="button" className="composer-preference-action" title="Abrir esta conversación en una burbuja flotante" onClick={() => void (sessionId ? bubbleOut(sessionId) : bubbleDraft())}>
-          <Icon name="multiple-windows" /> Burbuja
-        </button>}
         {preferences}
         {sessionId && <button type="button" className="composer-preference-action composer-new-task" disabled={busy || sending} title="Empezar una tarea distinta, conservando la conversación y los diseños anteriores" onClick={() => startPreviewTask(root, sessionId)}>Nueva tarea <Icon name="add" /></button>}
       </div>}

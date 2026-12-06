@@ -2,7 +2,7 @@ import { create } from "zustand"
 import { extname, normalizePath } from "../lib/paths.ts"
 import { loadJson, projectKey, saveJson } from "../lib/persist.ts"
 
-export type MarkdownView = "preview" | "code"
+export type MarkdownView = "preview" | "code" | "split"
 type Choices = Record<string, MarkdownView>
 
 export const useMarkdownViews = create<{ projects: Record<string, Choices> }>(() => ({ projects: {} }))
@@ -22,7 +22,8 @@ function choicesFor(key: string): Choices {
 
 export function markdownView(project: string | null, path: string): MarkdownView {
   if (!isMarkdown(path)) return "code"
-  return choicesFor(storageKey(project))[normalizePath(path).toLowerCase()] === "preview" ? "preview" : "code"
+  const stored = choicesFor(storageKey(project))[normalizePath(path).toLowerCase()]
+  return stored === "code" || stored === "split" || stored === "preview" ? stored : "preview"
 }
 
 export function setMarkdownView(project: string | null, path: string, view: MarkdownView): void {

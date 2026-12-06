@@ -713,57 +713,6 @@ test('la galería distingue un proyecto sin diseños de un fallo y permite recar
   await expect(gallery.getByRole('button', { name: /^Abrir diseño/ })).toHaveCount(2)
 })
 
-test('el botón Diseños del panel permite volver a la conversación y tarea del diseño guardado', async ({ page }) => {
-  test.setTimeout(30000)
-  page.on('pageerror', error => console.error('Galería:', error.message))
-  await boot(page, {})
-  const agentModule = await sharedAgentModule(page)
-  await page.evaluate(async ({ identity, savedDesigns, agentModule, savedState }) => {
-    const { useAgent } = await import(agentModule)
-    const { useProject } = await import('/src/state/project.ts')
-    const { useTeams } = await import('/src/state/teams.ts')
-    useProject.setState({ root: identity.project, project: identity.project, ready: true })
-    const session = { id: savedDesigns[0].identity.sessionId, title: 'Diseño guardado', projectID: 'qa', directory: identity.project, version: '0.18.0', time: { created: Date.now(), updated: Date.now() } }
-    useAgent.setState({ activeSessionId: null, connected: true, sessions: [session], allSessions: [session], previewTasks: {}, views: { [session.id]: { messages: [], loading: false, hasMore: false, error: null } } })
-    useTeams.setState({ activeChatId: null, chats: [], loaded: true })
-    const w = window as any
-    const original = w.__TAURI_INTERNALS__.invoke
-    w.__TAURI_INTERNALS__.invoke = async (command: string, args: any) => command === 'preview_list' ? { designs: savedDesigns, unreadable: 0 } : command === 'preview_get' && args?.identity?.sessionId === 'chat-inicio' ? { ...savedState, identity: savedDesigns[0].identity } : original(command, args)
-    document.getElementById('root')!.style.display = 'none'
-    const React = await import('/@id/react'), dom = await import('/@id/react-dom/client')
-    const { AgentPanel } = await import('/src/agent/AgentPanel.tsx')
-    const container = document.createElement('div'); container.style.cssText = 'height:900px;width:700px'; document.body.append(container)
-    const createElement = React.createElement ?? React.default?.createElement
-    function Probe() {
-      // Use the real store's React hook, not /@id/react's alternate dispatcher.
-      const open = useAgent(state => state.__qaPreviewOpen === true)
-      return createElement(AgentPanel, { previewOpen: open, onPreviewOpen: () => { w.__qa.editorOpened = true; useAgent.setState({ __qaPreviewOpen: true }) }, onPreviewClose: () => useAgent.setState({ __qaPreviewOpen: false }) })
-    }
-    ;(dom.createRoot ?? dom.default?.createRoot)(container).render(createElement(Probe))
-  }, { identity, savedDesigns, agentModule, savedState: designs.approve })
-  await expect(page.getByRole('button', { name: 'Diseños', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Diseños', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Diseños guardados' }).getByRole('button', { name: 'Abrir diseño Inicio y resumen', exact: true }).click()
-  await expect.poll(() => page.evaluate(() => (window as any).__qa.editorOpened)).toBe(true)
-  const selected = await page.evaluate(async ({ agentModule, project }) => {
-    const { useAgent } = await import(agentModule)
-    const { previewTaskKey } = await import('/src/preview/task-identity.ts')
-    const state = useAgent.getState()
-    return { session: state.activeSessionId, task: state.previewTasks[previewTaskKey(project, state.activeSessionId)] }
-  }, { agentModule, project: identity.project })
-  expect(selected).toEqual({ session: 'chat-inicio', task: 'task-inicio' })
-  await expect(page.getByRole('dialog', { name: 'Diseños guardados' })).not.toBeVisible()
-  const editor = page.getByRole('dialog', { name: 'Editor visual de previsualización' })
-  await expect(editor).toBeVisible()
-  await editor.getByRole('button', { name: 'Seleccionar capa title', exact: true }).click()
-  await editor.getByRole('button', { name: 'Minimizar editor' }).click()
-  await expect(editor).not.toBeVisible()
-  await page.getByRole('button', { name: 'Diseños', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Diseños guardados' }).getByRole('button', { name: 'Abrir diseño Inicio y resumen', exact: true }).click()
-  await expect(editor).toBeVisible()
-  await expect(editor.getByLabel('Bloque seleccionado')).toHaveValue('title')
-})
-
 test("P10/P14: editor y comparación usan el HTML congelado recibido, no lo regeneran del modelo", async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on("pageerror", error => errors.push(error.message))

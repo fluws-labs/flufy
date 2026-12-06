@@ -22,6 +22,7 @@ import { useProject } from "../state/project"
 import { openFile } from "../state/editors"
 import { runInTerminal } from "../state/terminals"
 import { resolvePath } from "../lib/paths"
+import { isMarkdown } from "../editor/markdownViews"
 
 hljs.registerLanguage("typescript", ts)
 hljs.registerLanguage("ts", ts)
@@ -106,6 +107,26 @@ const renderer = {
 
 marked.use({ renderer, gfm: true, breaks: true } as Parameters<typeof marked.use>[0])
 
+function localChatFile(href: string): string | null {
+  if (!href || /^(https?:|mailto:)/i.test(href) || href.startsWith("#")) return null
+  let candidate = href
+  if (href.startsWith("file://")) {
+    try {
+      const url = new URL(href)
+      candidate = decodeURIComponent(url.pathname).replace(/^\/([a-z]:\/)/i, "$1")
+    } catch {
+      return null
+    }
+  } else {
+    if (/^[a-z][\w+.-]*:/i.test(href) || href.startsWith("//")) return null
+    candidate = decodeURIComponent(href.replace(/\\/g, "/"))
+  }
+  const root = useProject.getState().root
+  if (!root) return null
+  const path = resolvePath(root, candidate)
+  return isMarkdown(path) || isKnownFile(path) ? path : null
+}
+
 function handleClick(e: React.MouseEvent) {
   const target = e.target as HTMLElement
   const copy = target.closest("[data-copy]")
@@ -135,7 +156,12 @@ function handleClick(e: React.MouseEvent) {
   }
   if (link) {
     e.preventDefault()
-    const href = link.getAttribute("href")
+    const href = link.getAttribute("href") ?? ""
+    const local = localChatFile(href)
+    if (local) {
+      openFile(local)
+      return
+    }
     if (href) void openUrl(href).catch(() => window.open(href, "_blank"))
   }
 }

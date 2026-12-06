@@ -2,7 +2,11 @@ use crate::proc::blocking;
 use ignore::overrides::OverrideBuilder;
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use tauri::ipc::Channel;
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const PREVIEW_CHARS: usize = 220;
@@ -226,6 +230,140 @@ fn replace_sync(req: ReplaceRequest) -> Result<ReplaceResult, String> {
         replacements += count;
     }
     Ok(ReplaceResult { files, replacements })
+}
+
+#[derive(Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SearchEvent {
+    Start { files: usize },
+    File { file: FileMatches },
+    Done { total: usize, files: usize, truncated: bool, searched: usize, cancelled: bool },
+}
+
+fn cancels() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+    static CANCELS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+    CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct ScanState {
+    total: AtomicUsize,
+    searched: AtomicUsize,
+    files: AtomicUsize,
+    truncated: AtomicBool,
+    next: AtomicUsize,
+}
+
+fn search_stream_inner(q: SearchQuery, channel: &Channel<SearchEvent>, cancel: &AtomicBool) -> Result<(), String> {
+    if q.query.is_empty() {
+        let _ = channel.send(SearchEvent::Done { total: 0, files: 0, truncated: false, searched: 0, cancelled: false });
+        return Ok(());
+    }
+    let re = build_regex(&q)?;
+    let max = q.max_results.unwrap_or(2000).min(20_000);
+    let root = PathBuf::from(&q.root);
+    let paths: Vec<PathBuf> = walker(&q)?
+        .flatten()
+        .filter(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|entry| entry.path().to_path_buf())
+        .collect();
+    let _ = channel.send(SearchEvent::Start { files: paths.len() });
+    if paths.is_empty() {
+        let _ = channel.send(SearchEvent::Done { total: 0, files: 0, truncated: false, searched: 0, cancelled: false });
+        return Ok(());
+    }
+    let state = ScanState {
+        total: AtomicUsize::new(0),
+        searched: AtomicUsize::new(0),
+        files: AtomicUsize::new(0),
+        truncated: AtomicBool::new(false),
+        next: AtomicUsize::new(0),
+    };
+    let paths = &paths;
+    let re = &re;
+    let root = &root;
+    let state = &state;
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 12);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let channel = Channel::clone(channel);
+            scope.spawn(move || loop {
+                if cancel.load(Ordering::Relaxed) || state.truncated.load(Ordering::Relaxed) {
+                    break;
+                }
+                let index = state.next.fetch_add(1, Ordering::Relaxed);
+                let Some(path) = paths.get(index) else { break };
+                let Some(text) = read_text(path) else { continue };
+                state.searched.fetch_add(1, Ordering::Relaxed);
+                let mut matches = Vec::new();
+                for (idx, line) in text.lines().enumerate() {
+                    let line = line.strip_suffix('\r').unwrap_or(line);
+                    let ranges: Vec<(usize, usize)> = re
+                        .find_iter(line)
+                        .filter(|m| m.end() > m.start())
+                        .map(|m| (m.start(), m.end()))
+                        .collect();
+                    if ranges.is_empty() {
+                        continue;
+                    }
+                    state.total.fetch_add(ranges.len(), Ordering::Relaxed);
+                    let col = utf16_len(&line[..ranges[0].0]);
+                    let col_end = utf16_len(&line[..ranges[0].1]);
+                    let (text, ranges) = preview(line, &ranges);
+                    matches.push(LineMatch { line: idx + 1, col, col_end, text, ranges });
+                    if state.total.load(Ordering::Relaxed) >= max {
+                        state.truncated.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+                if !matches.is_empty() {
+                    let rel = path
+                        .strip_prefix(root)
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                        .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+                    state.files.fetch_add(1, Ordering::Relaxed);
+                    let _ = channel.send(SearchEvent::File { file: FileMatches { path: rel, matches } });
+                }
+            });
+        }
+    });
+    let _ = channel.send(SearchEvent::Done {
+        total: state.total.load(Ordering::Relaxed),
+        files: state.files.load(Ordering::Relaxed),
+        truncated: state.truncated.load(Ordering::Relaxed),
+        searched: state.searched.load(Ordering::Relaxed),
+        cancelled: cancel.load(Ordering::Relaxed),
+    });
+    Ok(())
+}
+
+fn search_stream_sync(q: SearchQuery, request_id: String, channel: Channel<SearchEvent>) -> Result<(), String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    cancels()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(request_id.clone(), cancel.clone());
+    let result = search_stream_inner(q, &channel, &cancel);
+    cancels()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&request_id);
+    result
+}
+
+#[tauri::command]
+pub async fn search_text_stream(query: SearchQuery, request_id: String, on_event: Channel<SearchEvent>) -> Result<(), String> {
+    blocking(move || search_stream_sync(query, request_id, on_event)).await
+}
+
+#[tauri::command]
+pub fn search_cancel(request_id: String) {
+    if let Some(flag) = cancels()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&request_id)
+    {
+        flag.store(true, Ordering::Relaxed);
+    }
 }
 
 #[tauri::command]

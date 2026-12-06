@@ -191,7 +191,6 @@ function FlowSteps({ flow }: { flow: LoginFlow }) {
 }
 
 export function AccountsEditor({ onboarding = false, onContinue }: { onboarding?: boolean; onContinue?: () => void }) {
-  const connected = useAgent((s) => s.connected)
   const providers = useAgent((s) => s.providers)
   const models = useAgent((s) => s.models)
   const model = useAgent((s) => s.model)
@@ -214,10 +213,9 @@ export function AccountsEditor({ onboarding = false, onContinue }: { onboarding?
   const [waitedOut, setWaitedOut] = useState(false)
   useEffect(() => {
     if (modelsLoaded) return
-    const timer = setTimeout(() => setWaitedOut(true), 7000)
+    const timer = setTimeout(() => setWaitedOut(true), 15000)
     return () => clearTimeout(timer)
   }, [modelsLoaded])
-  const loading = !connected && providers.length === 0
   const waiting = !modelsLoaded && !waitedOut
   const showError = !modelsLoaded && waitedOut
 
@@ -226,7 +224,7 @@ export function AccountsEditor({ onboarding = false, onContinue }: { onboarding?
   const chatgptModels = models.filter((m) => m.providerID === CHATGPT)
 
   const pill = (() => {
-    if (loading) return { text: "Conectando con opencode…", tone: "" }
+    if (waiting) return { text: "Conectando con opencode…", tone: "" }
     if (waitingFor > 0) return { text: "Esperando para recargar", tone: "warn" }
     if (flow || starting) return { text: "Iniciando sesión…", tone: "busy" }
     if (link === "subscription") return { text: "ChatGPT conectado", tone: "ok" }

@@ -1,5 +1,10 @@
 .update-button { white-space: nowrap; font-size: 11px; }
 .update-button.has-update { color: var(--accent-strong); border-color: var(--border-focus); }
+.update-button.compact { position: relative; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--fg-dim); }
+.update-button.compact:hover { background: var(--bg-hover); color: var(--fg); }
+.update-button.compact.has-update { color: var(--accent-strong); border: 0; }
+.update-button.compact .codicon { font-size: 15px; }
+.update-dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg-input); }
 .updates-panel { position: fixed; z-index: 100; top: 50px; right: 16px; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 90px); overflow: auto; padding: 20px; background: var(--bg-overlay); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
 .updates-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .updates-head h2 { font-size: 16px; }

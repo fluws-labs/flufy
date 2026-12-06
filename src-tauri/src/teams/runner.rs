@@ -548,12 +548,7 @@ pub(super) fn execute_mode(app: &AppHandle, run_id: &str, client: &Opencode, ses
             .as_str()
             .map(|s| s != "idle")
             .unwrap_or(false);
-        let requests = client.get_resilient("/permission")?;
-        let awaiting = requests
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|p| p["sessionID"] == session);
+        let awaiting = !crate::live::pending_permissions(app, Some(session)).is_empty();
         if awaiting && !waiting {
             waiting = true;
             super::activity::note(

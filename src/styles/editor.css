@@ -208,6 +208,40 @@
   background: var(--editor-bg);
   color: var(--fg);
 }
+.file-editor-body {
+  container-type: inline-size;
+}
+.file-editor-body.md-split {
+  display: flex;
+  flex-direction: row;
+}
+.file-editor-body.md-split .cm-host {
+  position: relative;
+  inset: auto;
+  flex: 1 1 50%;
+  min-width: 0;
+}
+.file-editor-body.md-split .markdown-preview {
+  position: relative;
+  inset: auto;
+  flex: 1 1 50%;
+  min-width: 0;
+  border-left: 1px solid var(--border-strong);
+  scrollbar-width: none;
+}
+.file-editor-body.md-split .markdown-preview::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+@container (max-width: 720px) {
+  .file-editor-body.md-split {
+    flex-direction: column;
+  }
+  .file-editor-body.md-split .markdown-preview {
+    border-left: 0;
+    border-top: 1px solid var(--border-strong);
+  }
+}
 .markdown-preview > .md {
   max-width: 900px;
   margin: 0 auto;

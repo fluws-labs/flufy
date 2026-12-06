@@ -11,6 +11,8 @@ export type SessionRuntime = {
   submittedAt?: number; preparedAt?: number
   browserWindow?: number
   previewEnabled?: boolean
+  adaptiveContext?: boolean
+  adaptiveContextAttempt?: string
   autoSpeech?: boolean
   botAdmin?: boolean
   teamImages?: TeamImageInput[]

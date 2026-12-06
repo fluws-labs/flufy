@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
 import { createServer as tcpServer } from "node:net"
-import { mkdtemp, mkdir, rm, copyFile, readFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdtemp, mkdir, rm, copyFile, readFile, cp } from "node:fs/promises"
+import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { createHash } from "node:crypto"
@@ -55,6 +55,13 @@ Object.assign(env, {
   }),
 })
 await mkdir(env.OPENCODE_CONFIG_DIR, { recursive: true })
+// A cold profile makes the engine install @opencode-ai/plugin before it can
+// create a session; reuse the local runtime package to keep the A/B isolated
+// from the network without loading the user's plugins.
+const warmConfig = join(homedir(), ".config", "opencode")
+await cp(join(warmConfig, "node_modules"), join(env.OPENCODE_CONFIG_DIR, "node_modules"), { recursive: true, force: true }).catch(() => undefined)
+await copyFile(join(warmConfig, "package.json"), join(env.OPENCODE_CONFIG_DIR, "package.json")).catch(() => undefined)
+await copyFile(join(warmConfig, "package-lock.json"), join(env.OPENCODE_CONFIG_DIR, "package-lock.json")).catch(() => undefined)
 await copyFile(resolve("src-tauri/src/responses_guard.js"), join(profile, "responses-guard.js"))
 await copyFile(resolve("src-tauri/src/responses-budget.js"), join(profile, "responses-budget.js"))
 await copyFile(resolve("src-tauri/src/provider-diagnostics.js"), join(profile, "provider-diagnostics.js"))
@@ -78,7 +85,7 @@ try {
   for (mode of ["completed", "failed", "incomplete", "eof", "buffer"]) {
     const before = calls
     // A fresh profile installs the engine's plugin dependencies on first use.
-    const session = await api("POST", "/session", {}, 120000)
+    const session = await api("POST", "/session", {}, 300000)
     lastSession = session
     await api("POST", `/session/${session.id}/prompt_async`, { model: { providerID: "openai", modelID: "qa-model" }, agent: "build", parts: [{ type: "text", text: "ping" }] })
     let messages, status
@@ -133,10 +140,39 @@ try {
     } else assert.ok(summary.info.error, "HTTP 200 must not hide a failed summary")
     console.log(`Compaction ${mode}: persisted summary verified after HTTP 200`)
   }
+  // Same history and follow-up, with and without compaction, against the
+  // bundled engine. Measure wire bytes, not the fake provider's token counts.
+  mode = "completed"
+  const pilotRequests = []
+  for (const compact of [false, true]) {
+    const pilot = await api("POST", "/session", {}, 300000)
+    const model = { providerID: "openai", modelID: "qa-model" }
+    const prompt = async (text) => {
+      const turn = await api("POST", `/session/${pilot.id}/message`, {
+        model, agent: "build", parts: [{ type: "text", text }],
+      }, 30000)
+      assert.equal(turn.info.error, undefined)
+      return wireBody
+    }
+    const sentinel = "PILOTO_HISTORIAL_ANTIGUO"
+    for (let i = 0; i < 6; i++) await prompt(`${i === 0 ? sentinel : "Registro"} ${i}\n${"Registro de diagnóstico de una compilación anterior. ".repeat(130)}`)
+    const before = await api("GET", `/session/${pilot.id}/message`)
+    if (compact) await api("POST", `/session/${pilot.id}/summarize`, model, 30000)
+    const body = await prompt("PILOTO_PEDIDO_ACTUAL")
+    assert.ok(body.includes("PILOTO_PEDIDO_ACTUAL"))
+    assert.equal(body.includes(sentinel), !compact)
+    if (compact) assert.ok(body.includes("Respuesta parcial"), "The engine sends the summary to the provider")
+    const after = await api("GET", `/session/${pilot.id}/message`)
+    assert.ok(before.every(old => after.some(message => message.info.id === old.info.id)), "The complete history is still readable")
+    pilotRequests.push(Buffer.byteLength(body))
+  }
+  assert.ok(pilotRequests[1] < pilotRequests[0], `Compaction should reduce the next real provider payload: ${pilotRequests}`)
+  console.log(`Context pilot: next provider payload ${pilotRequests[0]} → ${pilotRequests[1]} bytes; complete history preserved`)
+
   // Inspect actual SDK serialization: synthetic text and its capture must stay
   // in the same user message, with the exact data URL hashed by the frontend.
   mode = "completed"
-  const captures = await api("POST", "/session", {}, 120000)
+  const captures = await api("POST", "/session", {}, 300000)
   // Real decodable PNG with a large ancillary metadata chunk, below the
   // engine's resize threshold. Fake base64 images are rejected before fetch.
   const png = await readFile(resolve("src-tauri/icons/128x128.png"))

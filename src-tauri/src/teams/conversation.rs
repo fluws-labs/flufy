@@ -603,8 +603,7 @@ fn respond(
             let states = client.get_resilient("/session/status")?;
             if !states.is_object() { return Err("No se pudo comprobar el estado del Lead; su sesión se conserva en Actividad.".into()); }
             let busy = !states[&session].is_null() && states[&session]["type"] != "idle";
-            let permissions = client.get_resilient("/permission")?;
-            let awaiting = permissions.as_array().is_some_and(|items| items.iter().any(|p| p["sessionID"] == session));
+            let awaiting = !crate::live::pending_permissions(app, Some(&session)).is_empty();
             if busy || awaiting { runner::idle_response_expired(&mut idle_since, true); continue; }
             let idle_expired = runner::idle_response_expired(&mut idle_since, false);
             if idle_expired && last.is_none_or(|last| !last["info"]["error"].is_object() && !(last["info"]["time"]["completed"].as_i64().is_some() && ["stop", "end_turn"].contains(&last["info"]["finish"].as_str().unwrap_or("")))) {

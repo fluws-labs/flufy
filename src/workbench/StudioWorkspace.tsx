@@ -186,7 +186,7 @@ function ResearchWorkspace({ panel }: { panel?: ReactNode }) {
           <button type="button" className={`studio-chat-expand${chatExpanded ? " is-expanded" : ""}`} aria-pressed={chatExpanded} title={chatExpanded ? "Restaurar el chat" : "Ampliar el chat"} onClick={() => useLayout.getState().toggleChatExpanded()}><Icon name={chatExpanded ? "screen-normal" : "screen-full"} /><span>{chatExpanded ? "Restaurar" : "Ampliar chat"}</span></button>
         </div>
       </header>
-      <SessionPane sessionId={activeId} variant="panel" emptyState={<ResearchWelcome />} preferences={continuousPill} onPreviewOpen={() => useStudio.getState().setMode("design")} />
+      <SessionPane sessionId={activeId} variant="panel" emptyState={<ResearchWelcome />} preferences={continuousPill} />
       </StudioCenterMain>
       {panel}
     </main>

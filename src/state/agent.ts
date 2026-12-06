@@ -15,6 +15,7 @@ import {
 import { loadJson, projectKey, saveJson } from "../lib/persist"
 import { call, isTauri } from "../lib/tauri"
 import { normalizePath, relativePath, samePath, toFileUrl } from "../lib/paths"
+import { sanitizeGeneratedTitle, titleFromText } from "../lib/session-title"
 import { notify } from "./toasts"
 import { clearApprovalFailed, permissionNeedsResponse, setApprovalForSession, useApprovals } from "./approvals"
 import { chooseAvailableModel, hasAccount, modelAvailable, modelVisible } from "../lib/providers"
@@ -33,6 +34,8 @@ import { previewAdjustmentContext, type PreviewAdjustment } from "../preview/edi
 import { previewClient } from "../preview/client"
 import { preparePreviewChoice, previewPreferenceContext } from "../preview/prompt-choice"
 import { useStudio } from "./studio"
+import { adaptiveContextAnchor, completedSummary } from "../lib/adaptive-context"
+import { isTeamSession } from "../team/session-index"
 
 export type ChatMessage = { info: Message; parts: Part[] }
 
@@ -917,6 +920,7 @@ function handleEvent(e: ServerEvent, directory?: string) {
     case "session.idle":
       if (statusMirror[p.sessionID as string] && statusMirror[p.sessionID as string] !== "idle")
         applyStatus(p.sessionID as string, { type: "idle" })
+      void maybeTitle(p.sessionID as string)
       break
     case "session.error": {
       const err = p.error as { name?: string; data?: { message?: string } } | undefined
@@ -981,6 +985,18 @@ async function refreshAfterConnect(): Promise<void> {
 
 type GlobalEvent = { directory?: string; payload?: ServerEvent } & Partial<ServerEvent>
 
+let restartEventStream: (() => void) | null = null
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(label)), ms)
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value) },
+      (error) => { clearTimeout(timer); reject(error) },
+    )
+  })
+}
+
 export function startEventStream(): () => void {
   let active = true
   let streamController: AbortController | null = null
@@ -992,21 +1008,25 @@ export function startEventStream(): () => void {
       streamController = controller
       // OpenCode sends a heartbeat every 10 s. A silent, half-open stream
       // must not keep this window attached to a dead engine forever.
-      let watchdog = setTimeout(() => controller.abort(), 35000)
+      let watchdog = setTimeout(() => controller.abort(), 20000)
       try {
-        const sdk = await clientForDirectory(await currentDirectory())
+        const sdk = await withTimeout((async () => clientForDirectory(await currentDirectory()))(), 12000, "engine connect timeout")
         if (!active) break
         const events = await sdk.global.event({
           signal: controller.signal,
           sseMaxRetryAttempts: 1,
           onSseError: () => {
-            if (active) useAgent.setState({ connected: false })
+            if (active) {
+              useAgent.setState({ connected: false })
+              // End this stream so the outer loop resolves server_config again.
+              controller.abort()
+            }
           },
         })
         for await (const event of events.stream) {
           if (!active) break
           clearTimeout(watchdog)
-          watchdog = setTimeout(() => controller.abort(), 35000)
+          watchdog = setTimeout(() => controller.abort(), 20000)
           const raw = event as unknown as GlobalEvent
           const e = (raw.payload ?? raw) as ServerEvent
           if (!e?.type) continue
@@ -1040,17 +1060,31 @@ export function startEventStream(): () => void {
     }
   }
   void loop()
+  const restart = () => {
+    streamController?.abort()
+    wakeRetry?.()
+  }
+  restartEventStream = restart
   const poll = setInterval(() => {
     if (document.hidden || polling) return
     polling = true
-    void statusesEverywhere()
+    void withTimeout(statusesEverywhere(), 4000, "engine health timeout")
       .then((statuses) => {
         if (!active) return
         syncStatuses(statuses)
-        const id = useAgent.getState().activeSessionId
-        if (!useAgent.getState().connected && id) void ensureSessionView(id, true)
+        if (!useAgent.getState().connected) {
+          useAgent.setState({ connected: true })
+          void refreshAfterConnect()
+        }
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!active) return
+        useAgent.setState({ connected: false })
+        // The sidecar may have restarted on another port. Drop every cached
+        // client and end the current stream so both reconnect immediately.
+        resetConnection()
+        restart()
+      })
       .finally(() => { polling = false })
   }, 5000)
   return () => {
@@ -1058,6 +1092,7 @@ export function startEventStream(): () => void {
     streamController?.abort()
     wakeRetry?.()
     clearInterval(poll)
+    if (restartEventStream === restart) restartEventStream = null
   }
 }
 
@@ -1332,7 +1367,9 @@ async function createPromptSession(runtimeKey: string): Promise<string> {
   patchSessionRuntime(created.id, {
     draft: draft.draft, context: draft.context, agent: draft.agent,
     model: draft.model, variants: draft.variants, browserWindow: draft.browserWindow,
+    adaptiveContext: draft.adaptiveContext,
   })
+  if (draft.adaptiveContext) patchSessionRuntime(runtimeKey, { adaptiveContext: false })
   useAgent.setState((st) => {
     const open = st.openSessionIds.map((x) => (x === DRAFT_TAB ? created.id : x))
     if (!open.includes(created.id)) open.push(created.id)
@@ -1373,6 +1410,31 @@ function appendQueuedUserMessage(sessionId: string, messageId: string, text: str
   })
 }
 
+// Título de la conversación: se pone uno determinista desde el primer mensaje
+// para que nunca quede «New session - fecha», y al terminar el turno se intenta
+// mejorarlo con el modelo de la sesión. Si falla, se reintenta en el próximo
+// turno con el modelo vigente (que el usuario puede haber cambiado).
+const pendingTitles = new Map<string, { text: string; model: ModelRef; dirty: boolean }>()
+const titling = new Set<string>()
+
+async function maybeTitle(id: string): Promise<void> {
+  const pending = pendingTitles.get(id)
+  if (!pending || !pending.dirty || titling.has(id)) return
+  pending.dirty = false
+  titling.add(id)
+  try {
+    const { generateTitle } = await import("../lib/ai")
+    const title = sanitizeGeneratedTitle(await generateTitle(pending.text, pending.model))
+    if (!title) return
+    await renameSession(id, title)
+    pendingTitles.delete(id)
+  } catch {
+    // Queda el título determinista; se reintenta en el próximo turno.
+  } finally {
+    titling.delete(id)
+  }
+}
+
 export async function sendPrompt(
   text: string,
   root: string | null,
@@ -1393,6 +1455,13 @@ export async function sendPrompt(
   if (!s.modelsLoaded || s.modelsError) throw new Error("No se pudieron verificar las cuentas de IA. Recargá los modelos desde Cuentas de IA.")
   if (!modelAvailable(s.models, s.model)) throw new Error("Conectá ChatGPT u OpenCode desde Cuentas de IA y elegí un modelo disponible.")
   const id = await ensurePromptSession(root, sessionId)
+  if (!sessionId) {
+    pendingTitles.set(id, { text, model: s.model, dirty: true })
+    void renameSession(id, titleFromText(text)).catch(() => undefined)
+  } else {
+    const pending = pendingTitles.get(id)
+    if (pending) pendingTitles.set(id, { ...pending, model: s.model, dirty: true })
+  }
   if (!sessionId && isTauri && id) {
     const pendingBrowser = sessionRuntime(runtimeKey).browserChoice
     if (pendingBrowser) {
@@ -1507,6 +1576,11 @@ export async function sendPrompt(
     if (trimmed) parts.push({ type: "text", text: trimmed })
     if (hiddenPrompt?.trim()) parts.push({ type: "text", text: hiddenPrompt.trim(), synthetic: true })
     parts.push(...contextParts)
+    if (import.meta.env.DEV && isTauri && sessionId && runtime.adaptiveContext
+      && useStudio.getState().mode === "code" && !isBubbleWindow() && !runtime.previewEnabled && !previewAdjustment
+      && !simpleLocal && !isTeamSession(sessionId)) {
+      await prepareAdaptiveContext(sessionId, s.model)
+    }
     await api("POST", `/session/${id}/prompt_async`, {
       messageID: retryMessageID(),
       model: s.model,
@@ -1658,6 +1732,46 @@ export async function unrevertSession(sessionID: string) {
 
 export async function compactSession(sessionID: string, model = useAgent.getState().model, directory?: string) {
   await api("POST", `/session/${sessionID}/summarize`, { providerID: model.providerID, modelID: model.modelID }, undefined, { directory })
+}
+
+const adaptiveInFlight = new Set<string>()
+
+async function prepareAdaptiveContext(id: string, model: ModelRef) {
+  if (adaptiveInFlight.has(id)) throw new Error("El contexto de esta conversación se está preparando. Probá de nuevo en un momento.")
+  const state = useAgent.getState()
+  const limit = state.models.find(m => m.providerID === model.providerID && m.modelID === model.modelID)?.contextLimit ?? 0
+  if (!limit || ["busy", "retry"].includes(state.statuses[id]?.type ?? "")) return
+
+  adaptiveInFlight.add(id)
+  let requested = false
+  try {
+    const scope = directoryOf(id)
+    const [history, statuses] = await Promise.all([
+      api<ChatMessage[]>("GET", `/session/${id}/message`, undefined, { limit: String(PAGE_SIZE) }, scope),
+      api<Record<string, SessionStatus>>("GET", "/session/status", undefined, undefined, scope),
+    ])
+    const anchor = adaptiveContextAnchor(history, model, limit)
+    const live = useAgent.getState()
+    const runtime = sessionRuntime(id)
+    if (!anchor || anchor === runtime.adaptiveContextAttempt || !runtime.adaptiveContext
+      || ["busy", "retry"].includes(statuses[id]?.type ?? "")
+      || live.permissions.some(p => p.sessionID === id) || live.questions.some(q => q.sessionID === id)) return
+
+    patchSessionRuntime(id, { adaptiveContextAttempt: anchor })
+    requested = true
+    await compactSession(id, model, scope.directory)
+    const after = await api<ChatMessage[]>("GET", `/session/${id}/message`, undefined, { limit: String(PAGE_SIZE) }, scope)
+    const previous = new Set(history.map(message => message.info.id))
+    if (!after.some(message => !previous.has(message.info.id) && completedSummary(message))) {
+      notify.info("No se pudo verificar la compactación del contexto.")
+    } else {
+      notify.info("Contexto adaptativo: conversación compactada.")
+    }
+  } catch {
+    if (requested) notify.info("No se pudo verificar la compactación del contexto.")
+  } finally {
+    adaptiveInFlight.delete(id)
+  }
 }
 
 export async function forkSession(sessionID: string, messageID?: string) {

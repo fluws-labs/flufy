@@ -490,6 +490,8 @@ pub fn run() {
             fs::fs_delete,
             fs::fs_list_files,
             search::search_text,
+            search::search_text_stream,
+            search::search_cancel,
             search::search_replace,
             code_index::code_index_get,
             code_index::code_index_set,

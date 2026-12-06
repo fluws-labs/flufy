@@ -32,6 +32,12 @@ fn restart_phase() {
         .manage(crate::updates::UpdatesState::default())
         .build(context)
         .unwrap();
+    crate::live::start(app.handle());
+    let live_deadline = Instant::now() + Duration::from_secs(10);
+    while !crate::live::connected(app.handle()) {
+        assert!(Instant::now() < live_deadline, "OpenCode live event stream did not connect");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     start(app.handle());
     crate::approvals::start(app.handle());
     let handle = app.handle().clone();
@@ -126,13 +132,7 @@ fn restart_phase() {
             let run_id = run_id.unwrap();
             let deadline = Instant::now() + Duration::from_secs(110);
             loop {
-                for p in c
-                    .get("/permission")
-                    .unwrap()
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                {
+                for p in crate::live::pending_permissions(&handle, None) {
                     c.post(
                         &format!("/permission/{}/reply", p["id"].as_str().unwrap()),
                         serde_json::json!({"reply":"once"}),

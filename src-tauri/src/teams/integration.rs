@@ -7,6 +7,25 @@ use super::*;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+fn pending_test_permissions(app: &tauri::AppHandle) -> Vec<serde_json::Value> {
+    crate::live::pending_permissions(app, None)
+}
+
+fn wait_for_live(app: &tauri::AppHandle) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !crate::live::connected(app) {
+        assert!(Instant::now() < deadline, "OpenCode live event stream did not connect");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_for_session_idle(app: &tauri::AppHandle, session: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while crate::live::busy_sessions(app).iter().any(|(id, _)| id == session) {
+        assert!(Instant::now() < deadline, "OpenCode session did not become idle: {session}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
 /// Contract for tests/fallback-native.mjs:
 /// - GUILLE_FALLBACK_PHASE=prepare|resume|reopen; same GUILLE_FALLBACK_APP_ID
 ///   (com.guillecode.fallback-test-<unique>) and GUILLE_TEAM_TEST_REPO each phase.
@@ -49,6 +68,8 @@ fn native_fallback_phase() {
             config: Mutex::new(Some(crate::ServerConfig { url, username:"opencode".into(), password:"qa-password".into(), worktree:repo.clone() })),
             project: Mutex::new(Some(repo.clone())), stopping: AtomicBool::new(false),
         }).manage(crate::updates::UpdatesState::default()).build(context).expect("fallback test runtime");
+    crate::live::start(app.handle());
+    wait_for_live(app.handle());
     start(app.handle());
     crate::approvals::start(app.handle());
     let handle = app.handle().clone();
@@ -74,7 +95,7 @@ fn fallback_phase(app: &AppHandle, repo: &str, phase: &str, report: &str) {
     };
     let client = runner::test_client(app,repo).unwrap();
     let approve = || {
-        for p in client.get_resilient("/permission").unwrap().as_array().into_iter().flatten() {
+        for p in pending_test_permissions(app) {
             client.post(&format!("/permission/{}/reply",p["id"].as_str().unwrap()),json!({"reply":"once"})).unwrap();
         }
     };
@@ -209,9 +230,11 @@ fn native_team_end_to_end() {
         .manage(crate::updates::UpdatesState::default())
         .build(context)
         .expect("isolated Tauri runtime");
+    crate::live::start(app.handle());
+    wait_for_live(app.handle());
     start(app.handle());
     crate::approvals::start(app.handle());
-    crate::approvals::approvals_set(app.handle().clone(), true);
+    crate::approvals::approvals_set(app.handle().clone(), false);
     let data_dir = app.path().app_data_dir().unwrap();
     let handle = app.handle().clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -291,14 +314,8 @@ fn native_team_end_to_end() {
             let deadline = Instant::now() + Duration::from_secs(timeout);
             let result = loop {
                 let r = run(&handle, &run_id).unwrap();
-                // Exercise the normal OpenCode approval API only inside this isolated test.
-                for p in c
-                    .get("/permission")
-                    .unwrap()
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                {
+                // Exercise approvals through the live event stream in this isolated test.
+                for p in pending_test_permissions(&handle) {
                     c.post(
                         &format!("/permission/{}/reply", p["id"].as_str().unwrap()),
                         serde_json::json!({"reply":"once"}),
@@ -492,13 +509,7 @@ fn native_team_end_to_end() {
                 let deadline = Instant::now() + Duration::from_secs(180);
                 loop {
                     let r = run(&handle, id).unwrap();
-                    for p in c
-                        .get("/permission")
-                        .unwrap()
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                    {
+                    for p in pending_test_permissions(&handle) {
                         c.post(
                             &format!("/permission/{}/reply", p["id"].as_str().unwrap()),
                             serde_json::json!({"reply":"once"}),
@@ -723,7 +734,7 @@ fn plan_v2_team_scenario(app: &AppHandle, repo: &str) {
             assert!(!["blocked","failed","planning_blocked"].contains(&r.status.as_str()),"Expected {status}, got {:?}",r);
             assert!(Instant::now() < deadline,"Plan V2 timed out: {:?}",r);
             let client = runner::test_client(app,repo).unwrap();
-            for permission in client.get("/permission").unwrap().as_array().into_iter().flatten() {
+            for permission in pending_test_permissions(app) {
                 client.post(&format!("/permission/{}/reply",permission["id"].as_str().unwrap()),serde_json::json!({"reply":"once"})).unwrap();
             }
             std::thread::sleep(Duration::from_millis(200));
@@ -736,6 +747,9 @@ fn plan_v2_team_scenario(app: &AppHandle, repo: &str) {
             assert!(blocked.tasks.is_empty());
             assert!(!blocked.plan_v2.validation.unwrap().valid);
             assert_eq!(blocked.plan_v2.rejected_proposals.len(),3);
+            if let Some(session) = blocked.plan_session_id.as_deref() {
+                wait_for_session_idle(app, session);
+            }
         }
         return;
     }
@@ -805,7 +819,7 @@ fn circular_team_scenario(handle: &tauri::AppHandle, repo: &str) {
     let client = runner::test_client(handle, repo).unwrap();
     let deadline = Instant::now() + Duration::from_secs(150);
     let result = loop {
-        for permission in client.get("/permission").unwrap().as_array().into_iter().flatten() {
+        for permission in pending_test_permissions(handle) {
             client.post(&format!("/permission/{}/reply", permission["id"].as_str().unwrap()), serde_json::json!({"reply":"once"})).unwrap();
         }
         let r = run(handle, &id).unwrap();
@@ -876,7 +890,7 @@ fn automatic_team_scenario(handle: &tauri::AppHandle, repo: &str) {
             if Instant::now() >= deadline {
                 let c = runner::test_client(handle, repo).unwrap();
                 let history = message.session_id.as_ref().map(|session| c.get(&format!("/session/{}/message",session)));
-                panic!("chat response timed out: {:?}; statuses: {:?}; permissions: {:?}; history: {:?}", message, c.get("/session/status"), c.get("/permission"), history);
+                panic!("chat response timed out: {:?}; statuses: {:?}; permissions: {:?}; history: {:?}", message, c.get("/session/status"), pending_test_permissions(handle), history);
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -909,7 +923,7 @@ fn automatic_team_scenario(handle: &tauri::AppHandle, repo: &str) {
     let client = runner::test_client(handle, repo).unwrap();
     let deadline = Instant::now() + Duration::from_secs(150);
     let result = loop {
-        for permission in client.get("/permission").unwrap().as_array().into_iter().flatten() {
+        for permission in pending_test_permissions(handle) {
             assert_ne!(permission["permission"],"edit","Owned source files must not ask the user for editing permission");
             assert_ne!(permission["permission"],"external_directory","Assigned project files must remain in scope");
             client.post(&format!("/permission/{}/reply", permission["id"].as_str().unwrap()), serde_json::json!({"reply":"once"})).unwrap();
@@ -1003,7 +1017,7 @@ fn automatic_team_scenario(handle: &tauri::AppHandle, repo: &str) {
         runner::launch(handle, &followup_id);
         let deadline = Instant::now() + Duration::from_secs(60);
         let final_run = loop {
-            for permission in client.get_resilient("/permission").unwrap().as_array().into_iter().flatten() {
+            for permission in pending_test_permissions(handle) {
                 client.post(&format!("/permission/{}/reply", permission["id"].as_str().unwrap()), serde_json::json!({"reply":"once"})).unwrap();
             }
             let current = run(handle, &followup_id).unwrap();

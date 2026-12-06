@@ -1,14 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#05070d"/>
-  <g stroke="#8b84ff" stroke-width="1.7" stroke-linecap="round">
-    <line x1="8.67" y1="8.64" x2="23.97" y2="7.1"/>
-    <line x1="8.67" y1="8.64" x2="24.67" y2="23.68"/>
-    <line x1="8.67" y1="8.64" x2="9.6" y2="26.2"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect x="56" y="56" width="912" height="912" rx="200" fill="#05070d"/>
+  <g stroke="#8b84ff" stroke-width="54" stroke-linecap="round">
+    <line x1="314" y1="314" x2="752" y2="260"/>
+    <line x1="314" y1="314" x2="766" y2="748"/>
+    <line x1="314" y1="314" x2="340" y2="800"/>
   </g>
   <g fill="#8b84ff">
-    <circle cx="8.67" cy="8.64" r="5.3"/>
-    <circle cx="23.97" cy="7.1" r="2.56"/>
-    <circle cx="24.67" cy="23.68" r="2.47"/>
-    <circle cx="9.6" cy="26.2" r="2.47"/>
+    <circle cx="314" cy="314" r="168"/>
+    <circle cx="752" cy="260" r="76"/>
+    <circle cx="766" cy="748" r="76"/>
+    <circle cx="340" cy="800" r="76"/>
   </g>
 </svg>

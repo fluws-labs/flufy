@@ -38,7 +38,7 @@ export function WelcomeEditor() {
         <section className="welcome-card">
           <h3>Empezar</h3>
           <button type="button" className="welcome-link" onClick={() => showQuickOpen()}>
-            <Icon name="go-to-file" /> Abrir un archivo…
+            <Icon name="go-to-file" /> <span className="welcome-link-label">Abrir un archivo…</span>
           </button>
           <button
             type="button"
@@ -49,13 +49,13 @@ export function WelcomeEditor() {
               focusComposer()
             }}
           >
-            <Icon name="sparkle" /> Nueva sesión con el agente
+            <Icon name="sparkle" /> <span className="welcome-link-label">Nueva sesión con el agente</span>
           </button>
           <button type="button" className="welcome-link" onClick={() => void executeCommand("git.openGraph")}>
-            <Icon name="git-commit" /> Ver historial de git
+            <Icon name="git-commit" /> <span className="welcome-link-label">Ver historial de git</span>
           </button>
           <button type="button" className="welcome-link" onClick={() => void pickProject()}>
-            <Icon name="folder-opened" /> Abrir otra carpeta…
+            <Icon name="folder-opened" /> <span className="welcome-link-label">Abrir otra carpeta…</span>
           </button>
         </section>
         <section className="welcome-card">
@@ -63,7 +63,7 @@ export function WelcomeEditor() {
           {recent.length === 0 && <em className="muted">Todavía no abriste proyectos</em>}
           {recent.slice(0, 7).map((p) => (
             <button key={p} type="button" className={`welcome-link${p === root ? " current" : ""}`} onClick={() => p !== root && void openProject(p)} title={p}>
-              <Icon name={p === root ? "root-folder-opened" : "root-folder"} /> {basename(p)}
+              <Icon name={p === root ? "root-folder-opened" : "root-folder"} /> <span className="welcome-link-label">{basename(p)}</span>
               <span className="welcome-link-dim">{p}</span>
             </button>
           ))}
@@ -84,7 +84,7 @@ export function WelcomeEditor() {
                   selectSession(s.id)
                 }}
               >
-                <Icon name="comment-discussion" /> {s.title || "Sin título"}
+                <Icon name="comment-discussion" /> <span className="welcome-link-label">{s.title || "Sin título"}</span>
                 <span className="welcome-link-dim">{shortAgo(s.time.updated)}</span>
               </button>
             ))}

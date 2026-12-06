@@ -529,7 +529,6 @@ test("comparador muestra ambos estados, desliza y conserva la ausencia de una ca
   const { store } = await setup(page)
   await page.setViewportSize({ width: 1600, height: 1600 })
   await createTeam(page)
-  await page.getByTitle("Foco en el chat (Ctrl+Alt+M)", { exact: true }).click()
   await page.getByLabel("Mensaje para el equipo").fill("Mejorar el flujo visual")
   await page.getByRole("button", { name: "Enviar", exact: true }).click()
   const run = store.chats[0].runs[0]

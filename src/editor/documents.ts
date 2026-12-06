@@ -15,6 +15,7 @@ import { blameClickHandler, setBlame } from "./cm/blame"
 import { selectionActions } from "./cm/selectionActions"
 import { addSelectionToChat, openCommitFromBlame } from "./bridge"
 import { changedRangesInB, clearFlash, flashRanges } from "./cm/agentFlash"
+import { isMarkdown } from "./markdownViews"
 
 export type Eol = "\n" | "\r\n"
 
@@ -111,6 +112,7 @@ export async function loadDocument(path: string, validatedFile?: FileContent): P
       doc: text,
       extensions: baseExtensions({
         indent,
+        wrap: isMarkdown(path),
         extra: [
           lintGutter(),
           blameClickHandler.of((hash) => openCommitFromBlame(docPath, hash)),
