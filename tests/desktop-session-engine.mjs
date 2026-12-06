@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
-import { mkdtemp, mkdir, rm, copyFile } from "node:fs/promises"
+import { createServer as createNetServer } from "node:net"
+import { mkdtemp, mkdir, rm, copyFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 
 // The real bundled engine must preserve hook-added identity even though it is
 // absent from the model's MCP schema. All inference is loopback, with fake keys.
@@ -11,6 +12,7 @@ const repo = fileURLToPath(new URL("../", import.meta.url))
 const parent = join(process.env.LOCALAPPDATA, "Temp", "opencode")
 await mkdir(parent, { recursive: true })
 const profile = await mkdtemp(join(parent, "desktop-session-"))
+const workspace = await mkdtemp(join(parent, "desktop-session-repo-"))
 const calls = [], bindings = []
 let generations = 0
 const server = createServer(async (request, response) => {
@@ -61,7 +63,7 @@ Object.assign(env, {
   XDG_DATA_HOME: join(profile, "data"), XDG_CONFIG_HOME: join(profile, "config"), XDG_CACHE_HOME: join(profile, "cache"), XDG_STATE_HOME: join(profile, "state"),
   OPENCODE_CONFIG_DIR: join(profile, "config", "opencode"), OPENCODE_DISABLE_EXTERNAL_SKILLS: "true", OPENCODE_DISABLE_PROJECT_CONFIG: "true", OPENCODE_SERVER_PASSWORD: "qa-password",
   OPENCODE_CONFIG_CONTENT: JSON.stringify({
-    plugin: [pathToFileURL(join(profile, "desktop-session.js")).href], enabled_providers: ["openai"],
+    plugin: [join(profile, "desktop-session.js")], enabled_providers: ["openai"],
     provider: { openai: { options: { apiKey: "qa-fake-key", baseURL: `${origin}/v1` }, models: { "qa-model": { name: "QA", limit: { context: 200000, output: 32000 } } } } },
     mcp: { desktop: { type: "remote", url: `${origin}/mcp/desktop`, oauth: false, headers: { Authorization: "Bearer test" } }, browser: { type: "remote", url: `${origin}/mcp/browser`, oauth: false } },
     permission: { "desktop_*": "deny", "browser_*": "deny" },
@@ -69,14 +71,32 @@ Object.assign(env, {
   }),
 })
 await mkdir(env.OPENCODE_CONFIG_DIR, { recursive: true })
+// OpenCode waits for @opencode-ai/plugin dependencies in each config/workspace directory before loading plugins.
+// Seed the lock/node_modules marker so this isolated test never needs npm registry access.
+const seedPluginDeps = async (directory) => {
+  const pkg = { name: "desktop-session-test", version: "1.0.0", private: true, dependencies: { "@opencode-ai/plugin": "1.19.5" } }
+  const lock = { name: pkg.name, version: pkg.version, lockfileVersion: 3, requires: true, packages: { "": { name: pkg.name, version: pkg.version, dependencies: pkg.dependencies }, "node_modules/@opencode-ai/plugin": { version: "1.19.5" } } }
+  await mkdir(join(directory, "node_modules", "@opencode-ai", "plugin"), { recursive: true })
+  await writeFile(join(directory, "package.json"), JSON.stringify(pkg))
+  await writeFile(join(directory, "package-lock.json"), JSON.stringify(lock))
+  await writeFile(join(directory, "node_modules", "@opencode-ai", "plugin", "package.json"), JSON.stringify({ name: "@opencode-ai/plugin", version: "1.19.5" }))
+}
+await seedPluginDeps(env.OPENCODE_CONFIG_DIR)
+await seedPluginDeps(workspace)
 await copyFile(join(repo, "src-tauri/src/desktop/session_plugin.js"), join(profile, "desktop-session.js"))
-const child = spawn(resolve(repo, "src-tauri/binaries/opencode-x86_64-pc-windows-msvc.exe"), ["serve", "--hostname", "127.0.0.1", "--port", "0"], { env, cwd: profile, windowsHide: true, stdio: "pipe" })
+const reserve = createNetServer()
+await new Promise((done) => reserve.listen(0, "127.0.0.1", done))
+const port = reserve.address().port
+await new Promise((done) => reserve.close(done))
+const child = spawn(resolve(repo, "src-tauri/binaries/opencode-x86_64-pc-windows-msvc.exe"), ["serve", "--hostname", "127.0.0.1", "--port", String(port)], { env, cwd: workspace, windowsHide: true, stdio: "pipe" })
 let log = "", engineOrigin
 for (const output of [child.stdout, child.stderr]) output.on("data", (bytes) => { log = (log + bytes).slice(-6000); engineOrigin ||= log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0] })
 const headers = { Authorization: `Basic ${Buffer.from("opencode:qa-password").toString("base64")}`, "Content-Type": "application/json" }
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 async function api(method, path, body) {
-  const response = await fetch(`${engineOrigin}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(120000) })
+  const url = new URL(`${engineOrigin}${path}`)
+  url.searchParams.set("directory", workspace)
+  const response = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(120000) })
   assert.ok(response.ok, `${path}: ${response.status}`)
   const text = await response.text()
   return text ? JSON.parse(text) : undefined
@@ -113,4 +133,5 @@ try {
   server.closeAllConnections()
   await new Promise((done) => server.close(done))
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+  await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
 }

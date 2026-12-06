@@ -29,3 +29,5 @@ export const DesktopSession = async () => {
     },
   }
 }
+
+export default { id: "guillecode-desktop-session", server: DesktopSession }
