@@ -69,10 +69,14 @@ impl Opencode {
     }
 
     pub fn get(&self, path: &str) -> Result<Value, String> {
+        self.get_with_timeout(path, Duration::from_secs(30))
+    }
+
+    pub fn get_with_timeout(&self, path: &str, timeout: Duration) -> Result<Value, String> {
         let resp = ureq::get(&format!("{}{}", self.base, path))
             .query("directory", &self.directory)
             .set("Authorization", &self.auth)
-            .timeout(Duration::from_secs(30))
+            .timeout(timeout)
             .call()
             .map_err(describe)?;
         Ok(parse(resp.into_string().map_err(|e| e.to_string())?))
@@ -83,10 +87,14 @@ impl Opencode {
     }
 
     pub fn post(&self, path: &str, body: Value) -> Result<Value, String> {
+        self.post_with_timeout(path, body, Duration::from_secs(60))
+    }
+
+    pub fn post_with_timeout(&self, path: &str, body: Value, timeout: Duration) -> Result<Value, String> {
         let resp = ureq::post(&format!("{}{}", self.base, path))
             .query("directory", &self.directory)
             .set("Authorization", &self.auth)
-            .timeout(Duration::from_secs(60))
+            .timeout(timeout)
             .send_json(body)
             .map_err(describe)?;
         Ok(parse(resp.into_string().map_err(|e| e.to_string())?))
@@ -111,9 +119,13 @@ impl Opencode {
     }
 
     pub fn delete(&self, path: &str) -> Result<Value, String> {
+        self.delete_with_timeout(path, Duration::from_secs(30))
+    }
+
+    pub fn delete_with_timeout(&self, path: &str, timeout: Duration) -> Result<Value, String> {
         let resp = ureq::delete(&format!("{}{}", self.base, path))
             .set("Authorization", &self.auth)
-            .timeout(Duration::from_secs(30))
+            .timeout(timeout)
             .call()
             .map_err(describe)?;
         Ok(parse(resp.into_string().map_err(|e| e.to_string())?))
