@@ -987,12 +987,17 @@ fn control(app: &AppHandle, id: &str, action: &str) -> Result<(), String> {
         }
         "retry" | "force_retry" if ["blocked","failed","planning_blocked"].contains(&r.status.as_str()) => {
             let force = action == "force_retry";
-            runner::reconcile(app, &r, force)?;
+            // The scheduler persists the blocked state before it finishes
+            // stopping its sessions. Wait for that thread to exit, then
+            // reconcile the settled run instead of reading a session that is
+            // still winding down as an active one.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while state.runners.lock().map_err(|e| e.to_string())?.contains(id) {
                 if std::time::Instant::now() >= deadline { return Err("El scheduler todavía está cerrando las sesiones anteriores; esperá antes de continuar".into()); }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
+            let r = run(app, id)?;
+            runner::reconcile(app, &r, force)?;
             if r.plan_v2.enabled && r.plan_v2.pending_change { plan_v2::apply_guidance(app,id)?; }
             update(app, |s| {
                 let current = s

@@ -1818,6 +1818,16 @@ pub fn launch(app: &AppHandle, id: &str) {
 // technical problem to the user: reopen the Lead/Solver coordination and let
 // them change strategy. The bounded attempts keep a real impossibility from
 // looping forever.
+// A reviewer that cannot produce a valid verdict is a configuration problem,
+// not a coscheduling deadlock: reopening the same coordination would only burn
+// its bounded retries again. Surface the real failure so the user can fix the
+// reviewer model instead of looping until an external timeout.
+fn review_failed(task: &super::domain::Task) -> bool {
+    task.attempts.iter().rev()
+        .find_map(|attempt| attempt.review.as_ref())
+        .is_some_and(|review| matches!(review.status, ReviewStatus::ReviewError))
+}
+
 fn recover_deadlock(app: &AppHandle, id: &str, r: &Run) -> Result<bool, String> {
     let reason = "El equipo no puede avanzar: una tarea lista está bloqueada por una espera o por la reserva de otra tarea. Revisá la estrategia y separá la corrección de la verificación sin repetir trabajo.";
     let existing = r.coordination.iter()
@@ -1827,6 +1837,9 @@ fn recover_deadlock(app: &AppHandle, id: &str, r: &Run) -> Result<bool, String> 
         r.configuration_changes.iter().filter(|change|
             change["kind"] == "automaticDeadlockRecovery" && change["requestId"] == request.id).count() < 2
     }) {
+        if r.tasks.iter().find(|task| task.id == request.from_task_id).is_some_and(review_failed) {
+            return Ok(false);
+        }
         let attempts = r.configuration_changes.iter().filter(|change|
             change["kind"] == "automaticDeadlockRecovery" && change["requestId"] == request.id).count();
         let request_id = request.id.clone();
@@ -1852,7 +1865,8 @@ fn recover_deadlock(app: &AppHandle, id: &str, r: &Run) -> Result<bool, String> 
         ["waiting_dependency", "blocked"].contains(&task.status.as_str())
             && existing.is_none_or(|request| request.from_task_id != task.id)
             && task_attempts(&task.id) < 2
-            && !task.error.as_deref().is_some_and(super::autonomy::requires_user)) else {
+            && !task.error.as_deref().is_some_and(super::autonomy::requires_user)
+            && !review_failed(task)) else {
         return Ok(false);
     };
     let attempts = task_attempts(&task.id);

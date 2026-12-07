@@ -641,7 +641,7 @@ fn native_team_end_to_end() {
                 "ready",
             )
             .unwrap();
-            control(&handle, &limited_run, "retry").unwrap();
+            retry_idle(&limited_run);
             let blocked = wait_for_run(&limited_run);
             assert_eq!(blocked.status, "blocked");
             assert!(
