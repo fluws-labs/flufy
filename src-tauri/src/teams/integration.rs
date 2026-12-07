@@ -740,6 +740,19 @@ fn plan_v2_team_scenario(app: &AppHandle, repo: &str) {
             std::thread::sleep(Duration::from_millis(200));
         }
     };
+    let wait_settled = |run_id: &str| -> Run {
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            let r = run(app,run_id).unwrap();
+            if !conflicts::occupies(&r) { return r; }
+            assert!(Instant::now() < deadline, "Run still owns the folder: {:?}", r.status);
+            let client = runner::test_client(app,repo).unwrap();
+            for permission in pending_test_permissions(app) {
+                client.post(&format!("/permission/{}/reply",permission["id"].as_str().unwrap()),serde_json::json!({"reply":"once"})).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
     if invalid {
         for i in 0..20 {
             let id = team_runs_start(app.clone(),chat.id.clone(),format!("Invalid V2 fixture {i}")).unwrap();
@@ -750,6 +763,7 @@ fn plan_v2_team_scenario(app: &AppHandle, repo: &str) {
             if let Some(session) = blocked.plan_session_id.as_deref() {
                 wait_for_session_idle(app, session);
             }
+            wait_settled(&id);
         }
         return;
     }
@@ -758,6 +772,7 @@ fn plan_v2_team_scenario(app: &AppHandle, repo: &str) {
     assert!(missing.tasks.is_empty());
     assert_eq!(missing.plan_v2.revision_number,0);
     assert!(missing.plan_v2.validation.unwrap().issues.iter().any(|i| i.code == plan_v2::PlanErrorCode::MissingCoverage));
+    wait_settled(&missing_id);
     let id = team_runs_start(app.clone(),chat.id.clone(),"Crear backend y frontend comprobables · Plan V2".into()).unwrap();
     let ready = wait(&id,"plan_ready");
     assert!(ready.tasks.iter().all(|t| t.attempts.is_empty()));
