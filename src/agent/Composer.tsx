@@ -136,7 +136,7 @@ export function Composer({
   const runtime = useSessionRuntime(runtimeKey)
   const mode = useStudio(s => s.mode)
   const childSession = useAgent(s => !!sessionId && s.allSessions.some(session => session.id === sessionId && !!session.parentID))
-  const showAdaptiveContext = import.meta.env.DEV && isTauri && mode === "code"
+  const showAdaptiveContext = isTauri && mode === "code"
     && !isBubbleWindow() && !childSession && !(sessionId && isTeamSession(sessionId))
   const adaptiveContext = runtime.adaptiveContext === true
   const autoSpeech = runtime.autoSpeech === true

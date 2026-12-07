@@ -1576,7 +1576,7 @@ export async function sendPrompt(
     if (trimmed) parts.push({ type: "text", text: trimmed })
     if (hiddenPrompt?.trim()) parts.push({ type: "text", text: hiddenPrompt.trim(), synthetic: true })
     parts.push(...contextParts)
-    if (import.meta.env.DEV && isTauri && sessionId && runtime.adaptiveContext
+    if (isTauri && sessionId && runtime.adaptiveContext
       && useStudio.getState().mode === "code" && !isBubbleWindow() && !runtime.previewEnabled && !previewAdjustment
       && !simpleLocal && !isTeamSession(sessionId)) {
       await prepareAdaptiveContext(sessionId, s.model)
