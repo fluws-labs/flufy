@@ -243,7 +243,7 @@ const mock = createServer(async (request, response) => {
   } else if (autonomous) {
     if (leadPhase === "plan" && !latestUserPrompt.includes("REPARACIÓN DEL PLAN")) {
       assert.ok(latestUserPrompt.includes("Crear dos servicios Backend y una pantalla Frontend"), "Planning must retain the original request")
-      assert.ok(latestUserPrompt.includes("Usá hola mundo; sin dependencias externas"), "Planning must retain the clarification answers")
+      assert.ok(latestUserPrompt.includes("¿Qué saludo deben mostrar"), "Planning must receive unresolved details without requiring a user answer")
     }
     if (leadPhase === "plan") {
       item = message({ agents: [{ id: "back-1", role: "Backend" }, { id: "back-2", role: "Backend" }, { id: "front-1", role: "Frontend" }], tasks: ["back-1", "back-2", "front-1"].map(id => ({ id, title: id, objective: `Crear ${id}.txt y comprobarlo`, assignedAgentId: id, repository: repo, dependencies: [], expectedFiles: [`${id}.txt`], writePaths: [`${id}.txt`], acceptanceCriteria: ["Archivo creado y comprobado"] })) })

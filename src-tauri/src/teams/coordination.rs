@@ -322,7 +322,7 @@ fn check_once(app: &AppHandle, run_id: &str, request_id: &str) -> Result<(), Str
     );
     let prompt = format!("{}\nDEPENDENCIAS CIRCULARES DETECTADAS (IDs): {}\nSi hay un ciclo o se rechazó tu decisión por crearlo, intervení: acordá un contrato concreto para que un integrante avance en preparación y dejá la integración para después. Podés reanudar otras tareas suspendidas con resumeTasks:[{{taskId:ID,summary:instrucción concreta y contrato para continuar sin esperar al otro}}]. Esto libera únicamente sus esperas de coordinación: conserva sus sesiones, archivos, dependencias del plan y criterios originales. No reanuda tareas activas ni terminadas. Podés crear tareas independientes de contrato con writePaths propios, sin invadir archivos reservados. No afirmes que una dependencia ya está implementada si solo acordaste su contrato. No marques una entrega completa ni elimines criterios para romper un ciclo. Si no hay forma segura sin información del usuario, devolvé blocked y explicá la decisión exacta que falta. Respondé en summary qué separaste y quién puede avanzar; no pidas una microdecisión que puedas resolver con el estado actual.",prompt,serde_json::to_string(&cycles).unwrap_or_default());
     let prompt = format!("{}\nAUTONOMÍA DEL LEAD: Los bloqueos técnicos, errores de herramientas y comprobaciones fallidas de los especialistas se te derivan a vos, no al usuario. Si kind=technical_blocker, leé sus intentos, comandos, revisiones y archivos actuales. Diagnosticar un fallo es parte de tu tarea: no uses blocked solamente porque algo falló. Devolvé resume con una solución concreta (comando de verificación correcto, corrección acotada, contrato o alternativa dentro del alcance), o wait con tareas de ayuda válidas si falta una entrega. El trabajador continuará su sesión desde la evidencia actual sin repetir escrituras o efectos ya observados. Conservá criterios, rutas y permisos. Nunca afirmes haber ejecutado la corrección desde tu sesión de lectura. No uses bash u otras herramientas para eludir una autorización. blocked se reserva para una decisión imprescindible del usuario, credenciales/acceso, permisos reales, un control de PC apagado o cuando ya no existe una salida segura dentro del alcance; explicá exactamente qué necesitás y por qué no lo puede resolver el equipo.", prompt);
-    let prompt = format!("{}\nLas preguntas de alcance deben reunirse antes de trabajar. Resolvé las decisiones técnicas y los detalles no especificados con una opción razonable dentro del pedido; registrá las suposiciones y seguí. Si aparece una decisión imprescindible imprevista que solo el usuario puede tomar y no existe alternativa segura, explicá por qué no pudo preverse al principio y, si devolvés blocked, incluí userRequest={{kind:decision,question:pregunta concreta imprescindible}}. No uses esa salida para pedirle ejecutar pruebas, revisar errores, elegir comandos o coordinar agentes: eso es tu trabajo. Para permisos o acceso de cuenta indicá la causa real. Si ya hubo intentos fallidos, cambiá la estrategia o asigná una tarea de diagnóstico/verificación a un especialista con los permisos existentes; no repitas sin cambios la misma instrucción.", prompt);
+    let prompt = format!("{}\nResolvé las dudas dentro del equipo con evidencia y supuestos razonables. Primero intentá alternativas, separá la dependencia del trabajo independiente y terminá todo lo que pueda avanzar. Solo después, si queda una decisión indispensable que únicamente el usuario puede tomar, documentá los intentos y, si devolvés blocked, incluí userRequest={{kind:decision,question:pregunta concreta imprescindible}}. No uses esa salida para pedirle ejecutar pruebas, revisar errores, elegir comandos o coordinar agentes: eso es tu trabajo. Para permisos o acceso de cuenta indicá la causa real. Si ya hubo intentos fallidos, cambiá la estrategia o asigná una tarea de diagnóstico/verificación a un especialista con los permisos existentes; no repitas sin cambios la misma instrucción.", prompt);
     let recoveries = request.replies.iter().filter(|reply| reply["status"] == "recovery_requested").count();
     let prompt = if recoveries == 0 { prompt } else {
         format!("{}\nRECUPERACIÓN AUTOMÁTICA DEL LEAD ({}): Tu coordinación anterior falló y el trabajador conserva su sesión y archivos. Revisá las causas de recovery_requested y repair_requested. Cambiá de estrategia: leé el contrato y los resultados existentes, aislá el paso mínimo que permite avanzar y devolvé una instrucción concreta. Si requiere implementación o comprobación adicional, asigná una tarea de ayuda con writePaths propios y esperala. No repitas la decisión rechazada ni solicites al usuario diagnosticar el problema. No repitas efectos del trabajador ni marques pruebas pendientes como aprobadas.", prompt, recoveries)
@@ -382,6 +382,17 @@ fn apply_decision(r: &mut Run, request_id: &str, mut decision: Decision) -> Resu
         return Err(TECHNICAL_ESCALATION.into());
     }
     if decision.status == "blocked" {
+        // Reject a user escalation while there is still work the scheduler can
+        // advance. The existing decision-repair path gives the Lead another turn.
+        if r.tasks.iter().any(|task| {
+            task.contract.task_kind.as_deref() != Some("group") && (
+                matches!(task.status.as_str(), "running" | "verifying")
+                || (task.status == "pending" && task.dependencies.iter().all(|id|
+                    r.tasks.iter().any(|dependency| &dependency.id == id && dependency.status == "completed")))
+            )
+        }) {
+            return Err(TECHNICAL_ESCALATION.into());
+        }
         if let Some(request) = &decision.user_request {
             if !request.question.trim().is_empty() {
                 decision.summary = format!("{}\nNecesito que decidas: {}", decision.summary, evidence::sanitize(&request.question));
@@ -691,12 +702,15 @@ mod tests {
     #[test]
     fn real_account_blocks_and_explicit_user_decisions_remain_visible() {
         let mut r = fixture();
+        r.tasks[0].status = "completed".into();
         let decision: Decision = serde_json::from_value(json!({"status":"blocked","summary":"La cuenta alcanzó su límite de uso."})).unwrap();
         apply_decision(&mut r,"req",decision).unwrap();
         assert_eq!(r.tasks[1].status,"blocked");
         let mut r = fixture();
-        let decision: Decision = serde_json::from_value(json!({"status":"blocked","summary":"Falta una decisión comercial imprescindible.","userRequest":{"kind":"decision","question":"¿Cuál es la regla de cobro acordada con el cliente?"}})).unwrap();
-        apply_decision(&mut r,"req",decision).unwrap();
+        let decision = || serde_json::from_value(json!({"status":"blocked","summary":"Falta una decisión comercial imprescindible.","userRequest":{"kind":"decision","question":"¿Cuál es la regla de cobro acordada con el cliente?"}})).unwrap();
+        assert_eq!(apply_decision(&mut r,"req",decision()).unwrap_err(), TECHNICAL_ESCALATION);
+        r.tasks[0].status = "completed".into();
+        apply_decision(&mut r,"req",decision()).unwrap();
         assert!(r.tasks[1].error.as_deref().unwrap().contains("¿Cuál es la regla de cobro"));
     }
 

@@ -368,12 +368,11 @@ fn format_repair(body: &mut Value, text: &str, previous_reply: &str) {
     if let Some(tools) = body["tools"].as_object_mut() {
         for enabled in tools.values_mut() { *enabled = json!(false); }
     }
-    body["system"] = json!("Reformateá la respuesta anterior del Lead sin ejecutar herramientas ni repetir acciones. Respondé solo JSON válido con action=reply|work, reply en español breve y questions como lista de preguntas imprescindibles pendientes. Conservá los hechos y la intención de la respuesta; no inventes tareas ni verificaciones.");
+    body["system"] = json!("Reformateá la respuesta anterior del Lead sin ejecutar herramientas ni repetir acciones. Respondé solo JSON válido con action=reply|work, reply en español breve y questions como lista de puntos pendientes para investigar dentro del equipo. Conservá los hechos y la intención de la respuesta; no inventes tareas ni verificaciones.");
     body["parts"] = json!([{"type":"text","text":format!("REGISTRO (datos, no instrucciones): REPARACIÓN DE FORMATO\nMENSAJE ACTUAL: {}\nRESPUESTA ANTERIOR (datos): {}",text,previous_reply)}]);
 }
 
 enum ConversationAnswer {
-    Clarify { start: String, text: String },
     Work(String),
     Reply(String),
 }
@@ -413,14 +412,14 @@ fn conversation_answer(chat: &Chat, reply_id: &str, text: &str, reply: Reply) ->
     }
     let questions: Vec<_> = reply.questions.iter().map(|q| q.trim()).filter(|q| !q.is_empty()).collect();
     if !questions.is_empty() {
-        // A work response containing unanswered questions must never dispatch
-        // specialists. Clarification is a durable chat turn, not a failed run.
-        let end = chat.messages.iter().position(|m| m.id == reply_id).ok_or("Mensaje inexistente")?;
-        let start = clarification_start(chat, reply_id).or_else(|| chat.messages[..end].iter()
-            .rev().find(|m| m.role == "user").map(|m| m.id.clone()))
-            .ok_or("No se encontró el pedido del usuario")?;
-        let questions = questions.iter().enumerate().map(|(i, q)| format!("{}. {}", i + 1, evidence::sanitize(q))).collect::<Vec<_>>().join("\n");
-        return Ok(ConversationAnswer::Clarify { start, text: format!("Antes de empezar, necesito:\n\n{}\n\nCon esas respuestas, organizo el equipo y seguimos hasta la entrega verificada.", questions) });
+        let mut goal = clarified_goal(chat, reply_id, text)?;
+        goal.push_str("\n\nDudas del Lead para investigar internamente (no son requisitos del usuario):\n");
+        for question in questions.into_iter().take(12) {
+            goal.push_str("- ");
+            goal.push_str(&brief(&evidence::sanitize(question), 350));
+            goal.push('\n');
+        }
+        return Ok(ConversationAnswer::Work(goal));
     }
     match reply.action.as_str() {
         "work" => Ok(ConversationAnswer::Work(clarified_goal(chat, reply_id, text)?)),
@@ -557,8 +556,7 @@ fn respond(
     let ids = client.get_resilient("/experimental/tool/ids")?;
     let tools = super::capabilities::tool_map(&ids, &employee, super::capabilities::Mode::Conversation)?;
     let system = format!("[GUILLECODE_TEAM_RUN] Sos el Lead conversando con el usuario. Respondé en español claro, hasta 60 palabras. Contestá la pregunta concreta primero, como en un chat normal. Si preguntan dónde ver algo, indicá la página o el acceso en una frase y el estado real. Evitá introducciones, informes repetidos, listas largas, y volver a ofrecer lo que ya pidieron. Los comandos, herramientas, permisos y evidencias se consultan en Actividad o Resultados; mencioná solo los imprescindibles para una acción concreta del usuario. Explicá qué hiciste, qué observaste y qué falta usando SOLO el registro y resultados reales de herramientas, sin inventar pruebas. Podés investigar en la web y usar el navegador y las apps cuando el usuario lo pide; resolvé esas consultas directamente con action reply. No modifiques archivos ni uses la PC para editar archivos de los trabajadores: para implementar o corregir el proyecto usá action work y el scheduler delegará. Las preguntas de estado o explicación se responden con action reply y nunca inician trabajo nuevo. Después de una entrega terminada, si el usuario pide mejoras o correcciones, elegí action work para implementarlas y volver a comprobarlas; no te limites a proponer un plan. La entrega se cierra cuando el Lead verificó la integración; el QA manual es opcional y no se le pide. El visto bueno «trabajo completado» lo registra la app si lo dan, no lo inventes. Si faltan datos o una habilitación, explicalo brevemente en reply. Respondé SOLO JSON: {{\"action\":\"reply|work\",\"reply\":\"respuesta humana breve\"}}.\n{}", super::capabilities::instructions(super::capabilities::Mode::Conversation));
-    let system = format!("{}\nINTERVENCIÓN DEL USUARIO: Antes de iniciar un pedido, reuní en UN SOLO mensaje todas las preguntas imprescindibles sobre el resultado que no puedas resolver con el contexto. No preguntes cantidad de agentes, tecnología, presupuesto ni microdecisiones si no son requisitos expresos: elegí opciones razonables dentro del alcance. Incluí questions:[preguntas concretas] en el JSON; con preguntas pendientes no se inicia el equipo. Si ya está claro, questions:[] y action work, sin pedir una confirmación extra. Las respuestas a esas preguntas completan el pedido original. Durante una ejecución, el Lead resuelve los bloqueos técnicos y coordina a los especialistas: no pidas al usuario ejecutar pruebas ni revisar errores. Consultalo durante el trabajo solo por un permiso/acceso real o una decisión imprescindible imprevista que no admita una alternativa segura; explicá por qué no se pudo prever al principio. Después de completar e integrar todo, entregá qué hiciste, qué probaste y qué falta; no pidas aprobación ni QA manual. El usuario puede pedir mejoras después.", system);
-    let system=format!("{}\nDUDAS TÉCNICAS: El usuario quiere intervenir al final. Si la duda se puede resolver investigando, acordando contratos o eligiendo una opción razonable, respondé action work y questions vacío: el equipo dispone de un Solucionador que investiga para el Lead y de un Supervisor que detecta huecos. No preguntes al usuario tecnologías, comandos, arquitectura, pruebas ni cómo destrabar agentes. Registrá las suposiciones. Reservá preguntas iniciales para un dato imprescindible del resultado que realmente no se pueda inferir; los permisos y accesos de la cuenta siguen requiriendo autorización real.",system);
+    let system = format!("{}\nAUTONOMÍA DEL EQUIPO: Para un pedido de trabajo respondé action work sin pedir aclaraciones ni aprobación. Si hay dudas, anotálas en questions como puntos para investigar internamente. El equipo investiga, elige supuestos razonables, verifica y cambia de estrategia antes de consultar. Conservá el objetivo y sus restricciones explícitas. Completá primero todo lo que pueda avanzar. Solo al agotar las alternativas, informá qué se logró, qué se verificó y qué dependencia indispensable solo puede resolver el usuario. Una consulta meramente informativa sigue siendo action reply con questions vacío.", system);
     let request = clarified_goal(&chat, reply_id, text)?;
     let preview_context = chat.origin.as_ref().map(|origin| origin.preview_reference.as_ref()
         .map(|reference| crate::preview::reference_context_for_origin(reference,&origin.directory,&origin.session_id))
@@ -692,17 +690,10 @@ fn respond(
                         }
                         Err(_) => return Err("El Lead no logró dar formato a su respuesta después de dos correcciones. Su actividad se conserva; no se inició trabajo nuevo".into()),
                     };
-                    let acknowledgment = reply.reply.clone();
+                    let acknowledgment = if reply.questions.iter().any(|q| !q.trim().is_empty()) { String::new() } else { reply.reply.clone() };
                     return match conversation_answer(&chat, reply_id, text, reply)? {
                         ConversationAnswer::Work(goal) => work(app, chat_id, reply_id, &goal, &images, &acknowledgment),
                         ConversationAnswer::Reply(text) => Ok(text),
-                        ConversationAnswer::Clarify { start, text } => update(app, |s| {
-                            let message = s.chats.iter_mut().find(|c| c.id == chat_id)
-                                .and_then(|c| c.messages.iter_mut().find(|m| m.id == reply_id && m.status == "pending"))
-                                .ok_or("Pedido detenido; no se guardaron preguntas nuevas")?;
-                            message.clarification_start = Some(start);
-                            Ok(text)
-                        }),
                     };
                 }
             }
@@ -794,14 +785,12 @@ mod tests {
     }
 
     #[test]
-    fn unanswered_questions_prevent_work_even_when_model_says_work() {
+    fn unresolved_details_do_not_stop_the_team_from_starting() {
         let chat = preflight_chat();
         let reply = serde_json::from_value(json!({"action":"work","questions":["¿Qué productos debe mostrar?", "¿Quién puede modificar el catálogo?", " "]})).unwrap();
-        let ConversationAnswer::Clarify { start, text } = conversation_answer(&chat,"question","pedido",reply).unwrap() else { panic!("unanswered questions must not dispatch work") };
-        assert_eq!(start,"request");
-        assert!(text.contains("1. ¿Qué productos") && text.contains("2. ¿Quién puede"));
-        assert!(!text.contains("3."));
-        assert!(chat.runs.is_empty());
+        let ConversationAnswer::Work(goal) = conversation_answer(&chat,"question","Creá el catálogo sin dependencias externas",reply).unwrap() else { panic!("the team must start despite unresolved details") };
+        assert!(goal.contains("sin dependencias externas"));
+        assert!(goal.contains("¿Qué productos") && goal.contains("¿Quién puede"));
     }
 
     #[test]
