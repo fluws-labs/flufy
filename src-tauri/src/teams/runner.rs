@@ -902,7 +902,7 @@ fn plan(app: &AppHandle, id: &str) -> Result<(), String> {
         r.plan_session_id = Some(session.clone());
         Ok(())
     })?;
-    let prompt = format!("{}\n\nActuás como Team Lead. Descubrí convenciones y archivos. Proponé tareas completas asignadas a IDs del equipo según skills y carga; en modo automático podés proponer nuevos especialistas con agents. No modifiques archivos. Cada tarea trabaja en UNA carpeta autorizada; Git puede existir o no y nunca debe inicializarse por este requisito. Frontend, Backend y QA deben avanzar simultáneamente en archivos propios incluso dentro de la misma carpeta. Definí writePaths con archivos relativos o directorios terminados en /; son los únicos lugares que ese agente puede escribir. Repartí archivos compartidos a un único responsable. No agregues dependencias entre Frontend y Backend solo por consumir una API: acordá el contrato en los objetivos y dejá la integración final como tarea dependiente. Usá dependencies solo cuando no existe ningún trabajo útil antes de la entrega. Una tarea sin writePaths reserva toda la carpeta y se ejecuta sola. QA puede preparar pruebas en paralelo y ejecutar la integración al terminar ambos. Si falta QA, asigná comprobaciones a otro miembro o a vos. Los cambios de código requieren comprobaciones pertinentes con bash. Las tareas puramente de web o interfaz pueden tener expectedFiles vacío y se verifican con observaciones reales del navegador o escritorio; no les inventes archivos ni comandos de prueba. No pidas aprobación de microtareas. Las preguntas imprescindibles de alcance se reúnen en el chat antes de iniciar. Durante el trabajo, resolvé las decisiones técnicas con opciones razonables y explicitá las suposiciones en la entrega. Los especialistas piden ayuda al Lead, no al usuario. No solicites QA manual ni detengas tareas por pruebas o errores que el equipo pueda resolver. Solo un permiso/acceso real o una decisión imprescindible imprevista sin alternativa segura justifica consultar antes del final; explicá por qué no se pudo prever al principio.\nOBJETIVO: {}\nEQUIPO: {}\nSKILLS DEL LEAD:\n{}\nBASELINE: {}\nRespondé SOLO JSON válido: {{\"tasks\":[{{\"id\":\"T1\",\"title\":\"…\",\"objective\":\"…\",\"assignedAgentId\":\"ID existente\",\"repository\":\"ruta autorizada exacta\",\"dependencies\":[],\"expectedFiles\":[\"ruta relativa\"],\"writePaths\":[\"ruta relativa o directorio/\"],\"acceptanceCriteria\":[\"comportamiento comprobable y pruebas pertinentes\"]}}]}}", POLICY, r.goal, serde_json::to_string(&r.team).map_err(|e| e.to_string())?, skills_prompt(&r, &a), evidence::sanitize(&serde_json::to_string(&r.baseline).map_err(|e| e.to_string())?));
+    let prompt = format!("{}\n\nActuás como Team Lead. Descubrí convenciones y archivos. Proponé tareas completas asignadas a IDs del equipo según skills y carga; en modo automático podés proponer nuevos especialistas con agents. No modifiques archivos. Cada tarea trabaja en UNA carpeta autorizada; Git puede existir o no y nunca debe inicializarse por este requisito. Frontend, Backend y QA deben avanzar simultáneamente en archivos propios incluso dentro de la misma carpeta. Definí writePaths con archivos relativos o directorios terminados en /; son los únicos lugares que ese agente puede escribir. Repartí archivos compartidos a un único responsable. No agregues dependencias entre Frontend y Backend solo por consumir una API: acordá el contrato en los objetivos y dejá la integración final como tarea dependiente. Usá dependencies solo cuando no existe ningún trabajo útil antes de la entrega. Una tarea sin writePaths reserva toda la carpeta y se ejecuta sola. QA puede preparar pruebas en paralelo y ejecutar la integración al terminar ambos. Si falta QA, asigná comprobaciones a otro miembro o a vos. Los cambios de código requieren comprobaciones pertinentes con bash. Las tareas puramente de web o interfaz pueden tener expectedFiles vacío y se verifican con observaciones reales del navegador o escritorio; no les inventes archivos ni comandos de prueba. No pidas aprobación de microtareas. Empezá por el objetivo y planificá el trabajo útil aunque haya detalles por resolver. Investigá las dudas dentro del equipo, elegí opciones razonables y explicitá las suposiciones en la entrega. Los especialistas piden ayuda al Lead, no al usuario. No solicites QA manual ni detengas tareas por pruebas o errores que el equipo pueda resolver. Separá el trabajo independiente de cualquier dependencia externa. Consultá solo después de completar lo que puede avanzar y comprobar que queda un permiso, acceso o decisión indispensable que solo puede resolver el usuario.\nOBJETIVO: {}\nEQUIPO: {}\nSKILLS DEL LEAD:\n{}\nBASELINE: {}\nRespondé SOLO JSON válido: {{\"tasks\":[{{\"id\":\"T1\",\"title\":\"…\",\"objective\":\"…\",\"assignedAgentId\":\"ID existente\",\"repository\":\"ruta autorizada exacta\",\"dependencies\":[],\"expectedFiles\":[\"ruta relativa\"],\"writePaths\":[\"ruta relativa o directorio/\"],\"acceptanceCriteria\":[\"comportamiento comprobable y pruebas pertinentes\"]}}]}}", POLICY, r.goal, serde_json::to_string(&r.team).map_err(|e| e.to_string())?, skills_prompt(&r, &a), evidence::sanitize(&serde_json::to_string(&r.baseline).map_err(|e| e.to_string())?));
     let prompt=format!("{}\nSi el proyecto tiene UI web y no hay flujos configurados en el equipo, agregá evidenceTargets al JSON del plan: [{{\"id\":\"flujo-estable\",\"name\":\"Flujo\",\"url\":\"http://localhost:PUERTO/ruta-local-descubierta\",\"width\":1280,\"height\":800,\"maskSelectors\":[],\"actions\":[],\"required\":false}}]. Solo URLs locales observadas en la configuración del repo; no inventes una URL ni levantes servicios desde esta sesión de lectura. Los pasos admiten {{kind:click|fill|wait,selector:selectorCSS,value:opcional}}; no incluyas secretos. El runner captura antes de cualquier escritura y después del trabajo. Si no hay UI, evidenceTargets vacío.",prompt);
     let prompt = format!(
         "{}{}\nCATÁLOGO DE SKILLS: {}",
@@ -1823,10 +1823,12 @@ fn recover_deadlock(app: &AppHandle, id: &str, r: &Run) -> Result<bool, String> 
     let existing = r.coordination.iter()
         .filter(|c| !["resolved", "cancelled", "blocked"].contains(&c.status.as_str()))
         .max_by_key(|c| c.created_at);
-    if let Some(request) = existing {
+    if let Some(request) = existing.filter(|request| {
+        r.configuration_changes.iter().filter(|change|
+            change["kind"] == "automaticDeadlockRecovery" && change["requestId"] == request.id).count() < 2
+    }) {
         let attempts = r.configuration_changes.iter().filter(|change|
             change["kind"] == "automaticDeadlockRecovery" && change["requestId"] == request.id).count();
-        if attempts >= 2 { return Ok(false); }
         let request_id = request.id.clone();
         update_run(app, id, |r| {
             let request = r.coordination.iter_mut().find(|c| c.id == request_id)
@@ -1844,14 +1846,16 @@ fn recover_deadlock(app: &AppHandle, id: &str, r: &Run) -> Result<bool, String> 
         })?;
         return Ok(true);
     }
+    let task_attempts = |task_id: &str| r.configuration_changes.iter().filter(|change|
+        change["kind"] == "automaticDeadlockRecovery" && change["taskId"] == task_id).count();
     let Some(task) = r.tasks.iter().find(|task|
         ["waiting_dependency", "blocked"].contains(&task.status.as_str())
+            && existing.is_none_or(|request| request.from_task_id != task.id)
+            && task_attempts(&task.id) < 2
             && !task.error.as_deref().is_some_and(super::autonomy::requires_user)) else {
         return Ok(false);
     };
-    let attempts = r.configuration_changes.iter().filter(|change|
-        change["kind"] == "automaticDeadlockRecovery" && change["taskId"] == task.id).count();
-    if attempts >= 2 { return Ok(false); }
+    let attempts = task_attempts(&task.id);
     let task_id = task.id.clone();
     update_run(app, id, |r| {
         let task = r.tasks.iter_mut().find(|t| t.id == task_id).ok_or("Tarea inexistente")?;

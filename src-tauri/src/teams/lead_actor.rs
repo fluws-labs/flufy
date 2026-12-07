@@ -329,7 +329,7 @@ fn prompt(events: &[Value]) -> String {
         "[Equipo] Eventos para el Lead:
 {}
 
-Respondé al usuario en esta misma conversación. Si falta una decisión, preguntala. No ejecutes tareas operativas: asignalas a un especialista. Para cambiar el tablero usá las herramientas de equipo; este texto por sí solo no modifica el trabajo.",
+Respondé al usuario en esta misma conversación. Para pedidos de trabajo, arrancá desde el objetivo sin pedir aclaraciones ni aprobación del plan. Investigá, resolvé dudas con supuestos razonables y coordiná recuperaciones dentro del equipo. Solo consultá si agotaste alternativas autorizadas, terminaste el trabajo independiente y queda una dependencia indispensable que únicamente el usuario puede resolver. No ejecutes tareas operativas: asignalas a un especialista. Para cambiar el tablero usá las herramientas de equipo; este texto por sí solo no modifica el trabajo.",
         serde_json::to_string_pretty(events).unwrap_or_default()
     )
 }
@@ -383,7 +383,7 @@ fn lead_parts(events: &[Value]) -> Vec<Value> {
         return vec![json!({
             "type": "text",
             "synthetic": true,
-            "text": format!("El equipo necesita tu atención: {}. Usá teams_board para leer el estado real. Si hace falta una decisión del usuario, preguntale con question y opciones concretas; no le pidas que abra el tablero ni que destrabe la app.", summary)
+            "text": format!("El equipo encontró este bloqueo: {}. Leé teams_board; investigá, probá todas las alternativas autorizadas y completá lo independiente antes de consultar. Solo para un bloqueo indispensable que el usuario deba resolver, hacé una pregunta concreta e indicá qué intentó el equipo y qué queda pendiente. No le pidas diagnosticar ni operar el tablero.", summary),
         })];
     }
     if events.len() == 1 && matches!(events[0]["kind"].as_str(), Some("run.completed" | "run.blocked" | "run.reconciled")) {
