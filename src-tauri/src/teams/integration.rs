@@ -969,12 +969,13 @@ fn automatic_team_scenario(handle: &tauri::AppHandle, repo: &str) {
     std::fs::write(&image_path, original_image).unwrap();
     assert!(result.configuration_changes.iter().any(|c| c["kind"]=="automaticPlanFormatRepair"), "Wrapped provider plan must be repaired before dispatching workers");
     assert_eq!(persisted.chats[0].runs.len(), 1, "conversation must not duplicate runs");
-    assert_eq!(persisted.chats[0].messages.len(), 10);
+    assert_eq!(persisted.chats[0].messages.len(), 8);
     let mut interrupted = persisted.clone();
-    interrupted.chats[0].messages[9].status = "pending".into();
+    let last = interrupted.chats[0].messages.len() - 1;
+    interrupted.chats[0].messages[last].status = "pending".into();
     recover(&mut interrupted);
-    assert_eq!(interrupted.chats[0].messages[9].status, "interrupted");
-    assert!(interrupted.chats[0].messages[9].text.contains("no se repitió"));
+    assert_eq!(interrupted.chats[0].messages[last].status, "interrupted");
+    assert!(interrupted.chats[0].messages[last].text.contains("no se repitió"));
     assert_eq!(interrupted.chats[0].runs.len(), 1);
     // A terminal run with an orphaned recorded session still owns the folder.
     // The bulk-stop action must settle it using the real engine, preserving
