@@ -620,11 +620,11 @@ async function statusesEverywhere(): Promise<Record<string, SessionStatus>> {
     ok = true
     Object.assign(merged, r.value ?? {})
   }
-  if (!ok) throw new Error("no se pudo leer el estado de las sesiones")
+  if (results.length > 0 && !ok) throw new Error("no se pudo leer el estado de las sesiones")
   return merged
 }
 
-export async function loadAgentMeta(): Promise<void> {
+export async function loadAgentMeta(options: { quiet?: boolean } = {}): Promise<boolean> {
   const generation = ++metaGeneration
   useAgent.setState({ modelsLoading: true })
   const [providers, agents, commands, permissions, questions, statuses] = await Promise.allSettled([
@@ -657,7 +657,7 @@ export async function loadAgentMeta(): Promise<void> {
     acrossDirectories<QuestionRequest>("/question"),
     statusesEverywhere(),
   ])
-  if (generation !== metaGeneration) return
+  if (generation !== metaGeneration) return true
   const patch: Partial<AgentState> = {}
   if (providers.status === "fulfilled") {
     const models: ProviderModel[] = []
@@ -691,7 +691,7 @@ export async function loadAgentMeta(): Promise<void> {
       source: p.source ?? "",
       env: p.env ?? [],
     }))
-  } else {
+  } else if (!options.quiet) {
     patch.modelsError = providers.reason instanceof Error ? providers.reason.message : "No se pudieron cargar las cuentas de IA"
   }
   if (agents.status === "fulfilled") patch.agents = agents.value.filter((a) => !a.hidden && a.mode !== "subagent")
@@ -700,6 +700,21 @@ export async function loadAgentMeta(): Promise<void> {
   if (questions.status === "fulfilled") patch.questions = questions.value
   useAgent.setState({ ...patch, modelsLoading: false })
   if (statuses.status === "fulfilled") syncStatuses(statuses.value)
+  return providers.status === "fulfilled"
+}
+
+const META_RETRY_DELAYS = [500, 1000, 1500, 2000, 2500, 3000, 3000, 3000]
+
+// El motor arranca recién cuando alguien lo pide y, al recargar cuentas,
+// reinicia sus instancias. Reintentamos en silencio mientras levanta en vez
+// de mostrar un error de conexión que se resuelve solo unos segundos después.
+export async function loadAgentMetaWhenReady(): Promise<void> {
+  useAgent.setState({ modelsError: null })
+  for (let attempt = 0; ; attempt++) {
+    const ok = await loadAgentMeta({ quiet: attempt < META_RETRY_DELAYS.length })
+    if (ok || attempt >= META_RETRY_DELAYS.length) return
+    await new Promise((resolve) => setTimeout(resolve, META_RETRY_DELAYS[attempt]))
+  }
 }
 
 const statusMirror: Record<string, SessionStatus["type"]> = {}
@@ -977,7 +992,7 @@ async function refreshAfterConnect(): Promise<void> {
     await new Promise((r) => setTimeout(r, 800 * (attempt + 1)))
   }
   void loadOtherSessions()
-  await loadAgentMeta().catch(() => undefined)
+  await loadAgentMetaWhenReady()
   const { activeSessionId, openSessionIds } = useAgent.getState()
   const ids = new Set([...openSessionIds, activeSessionId].filter((id): id is string => !!id && id !== DRAFT_TAB))
   for (const id of ids) void ensureSessionView(id, true)
@@ -1002,6 +1017,8 @@ export function startEventStream(): () => void {
   let streamController: AbortController | null = null
   let wakeRetry: (() => void) | null = null
   let polling = false
+  let healthFailures = 0
+  let lastEventAt = Date.now()
   const loop = async () => {
     while (active) {
       const controller = new AbortController()
@@ -1025,6 +1042,7 @@ export function startEventStream(): () => void {
         })
         for await (const event of events.stream) {
           if (!active) break
+          lastEventAt = Date.now()
           clearTimeout(watchdog)
           watchdog = setTimeout(() => controller.abort(), 20000)
           const raw = event as unknown as GlobalEvent
@@ -1071,6 +1089,7 @@ export function startEventStream(): () => void {
     void withTimeout(statusesEverywhere(), 4000, "engine health timeout")
       .then((statuses) => {
         if (!active) return
+        healthFailures = 0
         syncStatuses(statuses)
         if (!useAgent.getState().connected) {
           useAgent.setState({ connected: true })
@@ -1079,6 +1098,12 @@ export function startEventStream(): () => void {
       })
       .catch(() => {
         if (!active) return
+        // Un chequeo lento no prueba que el motor se cayó: puede estar
+        // arrancando u ocupado con un modelo. Solo soltamos la conexión tras
+        // varios fallos seguidos y si el stream tampoco está recibiendo nada.
+        if (++healthFailures < 2) return
+        if (Date.now() - lastEventAt < 25000) return
+        healthFailures = 0
         useAgent.setState({ connected: false })
         // The sidecar may have restarted on another port. Drop every cached
         // client and end the current stream so both reconnect immediately.
