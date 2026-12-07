@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window"
 import { useLayout, type ViewId } from "../state/layout"
 import { initProject, openProject, useProject, pickProject } from "../state/project"
 import { basename } from "../lib/paths"
-import { bindAgentProject, loadAgentMeta, startEventStream, useAgent } from "../state/agent"
+import { bindAgentProject, loadAgentMetaWhenReady, startEventStream, useAgent } from "../state/agent"
 import { AccountsEditor } from "../editor/AccountsEditor"
 import { initAttention } from "../state/attention"
 import { initApprovals } from "../state/approvals"
@@ -83,7 +83,7 @@ function boot() {
     const root = useProject.getState().root
     bindAgentProject(root)
     startEventStream()
-    void loadAgentMeta()
+    void loadAgentMetaWhenReady()
     startUsagePolling()
     startRoutines()
     startAgentProfile()
@@ -207,7 +207,7 @@ function Startup() {
           <Spinner size={18} />
           <h2>Conectando con el motor de IA…</h2>
           <p>{slow ? "Está tardando más de lo normal. Podés reintentar sin cerrar la app." : "La primera vez puede tardar unos segundos."}</p>
-          {slow && <button type="button" className="btn btn-sm" onClick={() => void loadAgentMeta()}><Icon name="refresh" /> Reintentar</button>}
+          {slow && <button type="button" className="btn btn-sm" onClick={() => void loadAgentMetaWhenReady()}><Icon name="refresh" /> Reintentar</button>}
         </div>
       </div>
       <UpdatesHost />
@@ -226,7 +226,7 @@ function EngineError({ message }: { message: string }) {
           <Logo size={72} className="welcome-logo-svg" />
           <h2>No pudimos conectar con el motor</h2>
           <p className="startup-error">{message}</p>
-          <button type="button" className="btn btn-primary" onClick={() => void loadAgentMeta()}><Icon name="refresh" /> Reintentar</button>
+          <button type="button" className="btn btn-primary" onClick={() => void loadAgentMetaWhenReady()}><Icon name="refresh" /> Reintentar</button>
         </div>
       </div>
       <UpdatesHost />

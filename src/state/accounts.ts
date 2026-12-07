@@ -3,7 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener"
 import { api } from "../lib/opencode"
 import { chooseAvailableModel, ZEN } from "../lib/providers"
 import { call, errorMessage, isTauri } from "../lib/tauri"
-import { loadAgentMeta, setModel, useAgent } from "./agent"
+import { loadAgentMetaWhenReady, setModel, useAgent } from "./agent"
 import { notify } from "./toasts"
 import { readableProviderError } from "../lib/provider-error"
 
@@ -194,7 +194,7 @@ export async function reloadProviders(force = false): Promise<void> {
   useAccounts.setState({ waitingFor: 0 })
   try {
     await api("POST", "/global/dispose")
-    await loadAgentMeta()
+    await loadAgentMetaWhenReady()
   } catch (e) {
     notify.error("No se pudieron recargar los modelos", errorMessage(e))
   }
