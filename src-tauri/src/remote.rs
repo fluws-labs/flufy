@@ -64,7 +64,7 @@ fn save_config(app: &AppHandle, config: &RemoteConfig) {
     }
 }
 
-fn load_prefs(app: &AppHandle) -> serde_json::Value {
+pub(crate) fn load_prefs(app: &AppHandle) -> serde_json::Value {
     app_data_file(app, "remote_prefs.json")
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
