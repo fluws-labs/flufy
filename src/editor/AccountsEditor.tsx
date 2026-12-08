@@ -48,6 +48,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   anthropic: "Anthropic",
   google: "Google Gemini",
   openrouter: "OpenRouter",
+  commandcode: "Command Code",
 }
 
 function describeProviders(providers: ConnectedProvider[], entries: AuthEntry[] | null, models: ProviderModel[], current: string): ProviderRow[] {
@@ -288,7 +289,7 @@ export function AccountsEditor({ onboarding = false, onContinue }: { onboarding?
         </div>
       </header>
       <section className="doc-section remote-section">
-        <p className="remote-text">Usá ChatGPT, OpenCode o una API key de Anthropic, Google u OpenRouter. Con una cuenta alcanza; podés sumar las demás cuando quieras.</p>
+        <p className="remote-text">Usá ChatGPT, OpenCode o una API key de Anthropic, Google, OpenRouter o Command Code. Con una cuenta alcanza; podés sumar las demás cuando quieras.</p>
         <p className="remote-text">OpenCode viene incluido como motor interno de Flufy. Si elegís ChatGPT, no necesitás una cuenta ni una clave de OpenCode.</p>
         {waiting && <p className="remote-text"><Icon name="loading" spin /> Consultando tus cuentas…</p>}
         {showError && <div className="view-error">No se pudieron verificar tus cuentas: {modelsError ?? "el motor no respondió"}. Usá «Recargar modelos» para reintentar.</div>}
@@ -377,7 +378,7 @@ export function AccountsEditor({ onboarding = false, onContinue }: { onboarding?
           <span>Se guarda en el motor local, sin crear una consulta de pago. El acceso real depende de la clave y del saldo de Zen.</span>
         </div>
         <div className="remote-steps">
-          <strong><Icon name="key" /> Anthropic, Google y OpenRouter</strong>
+          <strong><Icon name="key" /> Claves de otros proveedores</strong>
           <span>Conectá una API key por proveedor. Sus modelos se suman al selector del chat y podés elegir uno distinto por agente o por equipo.</span>
           {API_KEY_PROVIDERS.map((provider) => {
             const connected = !!entries?.some((entry) => entry.id === provider.id) || providers.some((p) => p.id === provider.id)
